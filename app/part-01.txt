@@ -1,4 +1,13 @@
-rse(payload);
+    }
+            } catch (e) {}
+          }
+          return;
+        }
+        if (topic === TOPIC_BASE + "admins") {
+          promotedAdminNames.clear();
+          if (payload) {
+            try {
+              var adm = JSON.parse(payload);
               (adm.names || []).forEach(function (n) { promotedAdminNames.add(normName(n)); });
             } catch (e) {}
           }
@@ -160,6 +169,7 @@ rse(payload);
       function updateShareButtons() {
         $("btnShareAgain").classList.toggle("hidden", anySharing());
         $("btnStop").classList.toggle("hidden", !anySharing());
+        $("checkinBtn").classList.toggle("hidden", !anySharing());
       }
       /* Para de publicar posição e rota só neste grupo, sem mexer nos
          outros. keepRecord=true (pausa ou fim da janela) mantém o horário
@@ -171,6 +181,7 @@ rse(payload);
         saveMyTrailFor(code, true);
         clearRetained(topicPosFor(code, myId));
         clearRetained(topicPanicFor(code, myId));
+        if (!keepRecord) { clearRetained(topicCheckinFor(code, myId)); if (checkinsByGroup[code]) delete checkinsByGroup[code][myId]; }
         if (code === enteredCode) {
           var d = drivers.get(myId);
           if (d) { d.panic = null; }
@@ -227,10 +238,10 @@ rse(payload);
         var groups = sharingGroups();
         for (var i = 0; i < groups.length; i++) {
           var code = groups[i];
-          pub(topicPosFor(code, myId), JSON.stringify({
+          if (pub(topicPosFor(code, myId), JSON.stringify({
             id: myId, name: me.name, services: me.services, car: me.car, carColor: me.carColor, plate: me.plate,
             lat: myPos.lat, lng: myPos.lng, ts: Date.now(), until: shareUntilByGroup[code] || 0
-          }), true);
+          }), true)) lastPosPubAt = Date.now();
         }
       }
 
@@ -274,12 +285,18 @@ rse(payload);
         if (!entered && !sharing) return;
         var awayMs = hiddenAt ? Date.now() - hiddenAt : 0;
         hiddenAt = 0;
-        if (!client) { connectMqtt(); }
-        else if (!connected) { try { client.reconnect(); } catch (e) { connectMqtt(); } }
+        /* Reconexão agressiva ao voltar pra tela (principal no Safari do
+           iPhone, que congela a aba em segundo plano e mata o socket sem
+           avisar): se a conexão caiu ou ficou muda há mais de 90s, abre
+           uma conexão nova em vez de confiar na antiga; se parece viva,
+           re-assina tudo pra receber as posições guardadas na hora. */
+        var mqttStale = connected && lastMqttRx && (Date.now() - lastMqttRx > 90000);
+        if (!client || !connected || mqttStale) { connectMqtt(); }
+        else { subscribeAllGroups(); }
         if (sharing) {
           requestWakeLock();
           var posStale = !myPos || (Date.now() - myPos.ts > 60000);
-          if (restored || awayMs > 20000 || posStale) startGeoWatch(true);
+          if (restored || awayMs > 5000 || posStale) startGeoWatch(true);
           publishPos();
           maybePublishTrail(false);
           updateShareStatus();
@@ -298,7 +315,9 @@ rse(payload);
       /* Página restaurada da memória do navegador (volta instantânea, sem
          baixar nada de novo): as conexões podem ter morrido enquanto ela
          estava guardada — retoma do mesmo jeito. */
-      window.addEventListener("pageshow", function (ev) { if (ev.persisted) resumeApp(true); });
+      window.addEventListener("pageshow", function (ev) { if (document.visibilityState === "visible") resumeApp(ev.persisted); });
+      /* Rede voltou (trocou de Wi-Fi, saiu do túnel, etc.): reconecta na hora. */
+      window.addEventListener("online", function () { if (entered || sharing) { connectMqtt(); resumeApp(false); } });
       window.addEventListener("focus", function () {
         if (document.visibilityState === "visible") resumeApp(false);
       });
@@ -329,6 +348,17 @@ rse(payload);
 
       /* publish loop + expiry + clocks */
       setInterval(function () { if (sharing) { publishPos(); maybePublishTrail(false); saveMyTrail(false); } }, 5000);
+      /* Cão de guarda da conexão (a cada 15s, só com a aba visível): se a
+         conexão morreu em silêncio ou a posição não sai há mais de 20s,
+         reconecta e republica na hora. Em segundo plano os
+         temporizadores congelam, então isso cobre a aba visível que
+         perdeu a conexão sem avisar. */
+      setInterval(function () {
+        if (!sharing || document.visibilityState !== "visible") return;
+        if (!client || !connected) { connectMqtt(); return; }
+        if (!myPos || (Date.now() - myPos.ts > 20000)) startGeoWatch(true);
+        if (Date.now() - lastPosPubAt > 20000) { publishPos(); maybePublishTrail(false); }
+      }, 15000);
       setInterval(function () {
         if ((entered || sharing) && sessionExpiresAt && Date.now() >= sessionExpiresAt) {
           leaveGroup();
@@ -879,6 +909,7 @@ rse(payload);
       }
 
       $("btnStop").addEventListener("click", function () { stopSharing(); });
+      $("checkinBtn").addEventListener("click", doCheckin);
       $("btnShareAgain").addEventListener("click", function () { startSharing(); toast("Compartilhando de novo. Você voltou pro mapa!"); });
 
       /* ================= Admin / leave ================= */
@@ -918,6 +949,7 @@ rse(payload);
         client = null; connected = false;
         drivers.clear(); knownPanicIds.clear();
         trails.clear(); dmThreads.clear(); dmUnread.clear();
+        checkinsByGroup = {};
         selectedDriverId = null;
         destroyDetailMap();
         $("driverDetail").classList.add("hidden");
@@ -956,6 +988,7 @@ rse(payload);
       function renderAll(forceMap) {
         renderBanner();
         renderList();
+        renderCheckins();
         renderDmInbox();
         updatePanicBtn();
         syncPanicOverlay();
@@ -1089,6 +1122,7 @@ rse(payload);
         $("map").classList.remove("hidden");
         var selTrail = selectedDriverId ? trailFor(selectedDriverId) : [];
         var sig = arr.map(function (d) { return d.id + ":" + d.name + ":" + d.lat.toFixed(3) + "," + d.lng.toFixed(3) + (d.panic ? "!" : ""); }).join("|") +
+          "#ck:" + Object.keys(checkinsFor(enteredCode)).map(function (id) { var c = checkinsFor(enteredCode)[id]; return id + ":" + c.lat.toFixed(3) + "," + c.lng.toFixed(3) + ":" + c.ts; }).join(",") +
           "#sel:" + (selectedDriverId || "") + ":" + selTrail.length;
         var now = Date.now();
         if (!force && sig === mapSig) return;
@@ -1096,6 +1130,12 @@ rse(payload);
         mapSig = sig; lastMapBuild = now;
         var places = arr.map(function (d) {
           return { label: d.name, lat: d.lat, lng: d.lng, _panic: !!d.panic, _me: d.id === myId, _name: d.name, _first: firstName(d.name) };
+        });
+        var nowCk = Date.now();
+        Object.keys(checkinsFor(enteredCode)).forEach(function (id) {
+          var c = checkinsFor(enteredCode)[id];
+          if (!c || (nowCk - c.ts) >= CHECKIN_MAX_AGE_MS) return;
+          places.push({ label: c.name, lat: c.lat, lng: c.lng, _checkin: true, _driverId: id, _name: c.name, _first: firstName(c.name) });
         });
         var overlays;
         if (selectedDriverId && selTrail.length >= 2) {
@@ -1132,6 +1172,11 @@ rse(payload);
           baseStyle: "dark",
           overlays: overlays,
           marker: function (place) {
+            if (place._checkin) {
+              return '<div class="pin-wrap">' +
+                '<span class="pin-name"><span class="odot"></span>' + esc(place._first) + " · check-in</span>" +
+                '<div class="pin pin--checkin"><span>' + esc(initials(place._name)) + "</span></div></div>";
+            }
             var cls = "pin" + (place._panic ? " pin--panic" : "") + (place._me ? " pin--me" : "");
             return '<div class="pin-wrap' + (place._panic ? " pin-wrap--panic" : "") + '">' +
               '<span class="pin-name"><span class="odot"></span>' + esc(place._first) + "</span>" +
@@ -1142,7 +1187,11 @@ rse(payload);
             cards.forEach(function (c) { c.classList.remove("map-selected"); });
             if (index === null || index === undefined) return;
             var d = arr[index];
-            if (!d) return;
+            if (!d) {
+              var pl = places[index];
+              if (pl && pl._driverId) openDriverDetail(pl._driverId);
+              return;
+            }
             var card = document.querySelector('[data-driver-id="' + d.id + '"]');
             if (card) card.classList.add("map-selected");
             openDriverDetail(d.id);
@@ -1175,7 +1224,7 @@ rse(payload);
           clearSavedSession();
           prefillGate(s);
           var hint = $("sessionHint");
-          if (hint) hint.innerHTML = "⏰ Sua sessão de 7 dias acabou, por isso pediu pra entrar de novo. <strong>Já preenchi seus dados</strong> — confira os serviços e toque em <strong>Entrar</strong> que a sessão renova por mais 7 dias.";
+          if (hint) hint.innerHTML = "⏰ Sua sessão acabou, por isso pediu pra entrar de novo. <strong>Já preenchi seus dados</strong> — confira os serviços e toque em <strong>Entrar</strong>.";
           return;
         }
         if (!s.code || (!codeMatches(s.code) && !findGroup(s.code))) {
@@ -1184,7 +1233,7 @@ rse(payload);
           clearSavedSession();
           prefillGate(s);
           var hint2 = $("sessionHint");
-          if (hint2) hint2.innerHTML = "🔑 Atualizamos a segurança do grupo: <strong>digite o código do grupo uma vez</strong> e toque em Entrar — seus dados já estão preenchidos e a sessão de 7 dias volta a valer.";
+          if (hint2) hint2.innerHTML = "🔑 Atualizamos a segurança do grupo: <strong>digite o código do grupo uma vez</strong> e toque em Entrar — seus dados já estão preenchidos.";
           return;
         }
         setGroupCode(s.code);

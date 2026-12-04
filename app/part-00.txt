@@ -89,12 +89,13 @@
       function topicPosFor(code, id) { return topicBaseFor(code) + "drivers/" + id + "/pos"; }
       function topicPanicFor(code, id) { return topicBaseFor(code) + "drivers/" + id + "/panic"; }
       function topicTrailFor(code, id) { return topicBaseFor(code) + "drivers/" + id + "/trail"; }
+      function topicCheckinFor(code, id) { return topicBaseFor(code) + "drivers/" + id + "/checkin"; }
       function topicDmFor(code, id) { return topicBaseFor(code) + "dm/" + id; }
       function topicControlFor(code) { return topicBaseFor(code) + "control"; }
       function topicAdminsFor(code) { return topicBaseFor(code) + "admins"; }
       function groupTopics(code) {
         var b = topicBaseFor(code);
-        return [b + "drivers/+/pos", b + "drivers/+/panic", b + "drivers/+/trail", b + "dm/" + myId, b + "control", b + "admins", b + "info"];
+        return [b + "drivers/+/pos", b + "drivers/+/panic", b + "drivers/+/trail", b + "drivers/+/checkin", b + "dm/" + myId, b + "control", b + "admins", b + "info"];
       }
       /* Ficha dos grupos criados, guardada no servidor: é ela que prova que
          o código existe quando outra pessoa digita o código pra entrar. */
@@ -220,6 +221,36 @@
       }
       function anySharing() { return sharingGroups().length > 0; }
       var myPos = null;   // {lat,lng,ts}
+      /* Check-ins por grupo: code -> { driverId: {id, name, lat, lng, ts} }.
+         O check-in é um marco no mapa (pin azul) e no feed, não mexe na rota. */
+      var checkinsByGroup = {};
+      var CHECKIN_MAX_AGE_MS = 12 * 60 * 60 * 1000; /* some do mapa/feed depois de 12h */
+      function checkinsFor(code) { var m = checkinsByGroup[code]; if (!m) { m = {}; checkinsByGroup[code] = m; } return m; }
+      function doCheckin() {
+        if (!sharing || !myPos) { toast("Ative o compartilhamento e aguarde o GPS antes de fazer check-in."); return; }
+        var ts = Date.now();
+        sharingGroups().forEach(function (code) {
+          var data = { id: myId, name: me.name, lat: myPos.lat, lng: myPos.lng, ts: ts };
+          checkinsFor(code)[myId] = data;
+          pub(topicCheckinFor(code, myId), JSON.stringify(data), true);
+        });
+        renderCheckins();
+        maybeBuildMap(true);
+        toast("Check-in feito às " + fmtClock(ts) + " — o pin azul apareceu no mapa do grupo.");
+      }
+      function renderCheckins() {
+        var card = $("checkinCard"), list = $("checkinList");
+        if (!card || !list) return;
+        var now = Date.now();
+        var arr = Object.keys(checkinsFor(enteredCode)).map(function (id) { return checkinsFor(enteredCode)[id]; })
+          .filter(function (c) { return c && (now - c.ts) < CHECKIN_MAX_AGE_MS; })
+          .sort(function (a, b) { return b.ts - a.ts; }).slice(0, 10);
+        if (!arr.length) { card.classList.add("hidden"); list.innerHTML = ""; return; }
+        card.classList.remove("hidden");
+        list.innerHTML = arr.map(function (c) {
+          return '<p class="checkin-line">📍 <strong>' + esc(firstName(c.name)) + '</strong> fez check-in às ' + fmtClock(c.ts) + ' <span class="driver-updated">(' + fmtAgo(c.ts) + ')</span></p>';
+        }).join("");
+      }
       var geoWatchId = null;
       var wakeLock = null;
 
@@ -233,6 +264,8 @@
       var entered = false;
       var enteredAt = 0;       // quando entrei no grupo (pra não confundir a sincronização inicial com "entrou agora")
       var mqttConnectedAt = 0; // última conexão/reconexão ao servidor ao vivo
+      var lastMqttRx = 0; /* última mensagem recebida ou publicada (pra saber se a conexão morreu em silêncio) */
+      var lastPosPubAt = 0; /* última posição publicada com sucesso */
 
       /* Popup rápido de entrada + popup de pânico com sirene */
       var joinQueue = [];
@@ -1145,6 +1178,7 @@
         client.on("connect", function () {
           connected = true; connectAttempts = 0;
           mqttConnectedAt = Date.now();
+          lastMqttRx = Date.now();
           /* esperar as rotas guardadas chegarem antes de publicar as minhas */
           myGroups.forEach(function (g) { trailPubState(g.code).syncPending = true; });
           setConn("on", "Conectado · ao vivo");
@@ -1173,6 +1207,7 @@
           client.publish(topic, payload, { qos: 1, retain: !!retain }, function (err) {
             if (err) toast("Falha ao enviar. Verifique a conexão.");
           });
+          lastMqttRx = Date.now();
           return true;
         } catch (e) { return false; }
       }
@@ -1196,6 +1231,23 @@
       function onMessage(topic, payloadBuf) {
         var payload = payloadBuf ? payloadBuf.toString() : "";
         var msgCode = codeFromTopic(topic);
+        lastMqttRx = Date.now();
+        /* Check-in de um colega (ou meu, vindo de outro aparelho): vale pra
+           qualquer grupo que participo — fica guardado por grupo. */
+        var ckMatch = topic.match(/drivers\/([^/]+)\/checkin$/);
+        if (ckMatch && msgCode) {
+          if (!payload) { if (checkinsByGroup[msgCode]) delete checkinsByGroup[msgCode][ckMatch[1]]; }
+          else {
+            try {
+              var ck = JSON.parse(payload);
+              if (ck && typeof ck.lat === "number" && typeof ck.lng === "number") {
+                checkinsFor(msgCode)[ckMatch[1]] = { id: ckMatch[1], name: ck.name || "Motorista", lat: ck.lat, lng: ck.lng, ts: ck.ts || Date.now() };
+              }
+            } catch (e) {}
+          }
+          if (msgCode === enteredCode) { renderCheckins(); maybeBuildMap(false); }
+          return;
+        }
         /* Cada grupo só vê os seus: mensagens de outro grupo não entram
            nesta tela — exceto a ordem de remoção, que vale pro grupo dela,
            e a minha própria rota, que é o mesmo trajeto em todos os grupos. */
@@ -1235,13 +1287,4 @@
                 var g0 = findGroup(enteredCode);
                 if (g0 && gi.name && g0.name !== gi.name) { g0.name = gi.name; saveGroups(); }
                 if (entered) { $("groupNameTitle").textContent = currentGroupName(); $("settingsGroupName").textContent = currentGroupName(); }
-              }
-            } catch (e) {}
-          }
-          return;
-        }
-        if (topic === TOPIC_BASE + "admins") {
-          promotedAdminNames.clear();
-          if (payload) {
-            try {
-              var adm = JSON.pa
+          

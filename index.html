@@ -148,6 +148,9 @@
       .pin--me span { color: #06180d; }
       .pin--panic { background: var(--red); animation: pinpulse 1s ease-in-out infinite; }
       .pin--panic span { color: #fff; }
+      .pin--checkin { background: #2f7df6; }
+      .pin--checkin span { color: #fff; }
+      .checkin-line { margin: 6px 0; font-size: 15px; line-height: 1.45; }
       @keyframes pinpulse { 50% { box-shadow: 0 0 0 10px rgba(229,50,45,.35); } }
 
       /* Pino com o primeiro nome do motorista + bolinha de online */
@@ -497,7 +500,7 @@
         <div style="margin-top:16px">
           <button type="submit" class="btn btn-primary" id="enterBtn">Entrar e compartilhar localização</button>
         </div>
-        <p class="hint session-note" id="sessionHint">🔒 Ao entrar, seu nome, carro, cor e placa ficam salvos <strong>neste aparelho e neste navegador por 7 dias</strong>: se fechar o site sem querer, é só reabrir que você entra direto, sem digitar tudo de novo. Depois de 7 dias, ele pede pra entrar de novo. Pra sair antes e apagar seus dados deste aparelho, use <strong>“Sair do grupo”</strong> lá dentro.</p>
+        <p class="hint session-note" id="sessionHint">📍 Mantenha o app aberto em segundo plano para continuar marcando sua localização no mapa.</p>
       </form>
 
       <div class="card" id="createGroupCard">
@@ -520,10 +523,6 @@
         </div>
       </div>
 
-      <div class="reminder">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z" fill="#f5b301" stroke="#0b1220" stroke-width="1.4" stroke-linejoin="round"/><path d="M12 9.5v4.6" stroke="#0b1220" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17.2" r="1.3" fill="#0b1220"/></svg>
-        <p><strong>Fechou sem querer? Sem problema.</strong> Depois de entrar, você fica logado por <strong>7 dias</strong> neste aparelho: é só reabrir o site que você entra direto e volta a compartilhar. Só atenção: enquanto o navegador estiver fechado, sua posição não é enviada pro grupo — reabriu, voltou pro mapa.</p>
-      </div>
 
       <p class="credits">Criado por <strong>Hengel Zembruski</strong></p>
     </main>
@@ -557,10 +556,7 @@
 
       <div id="panicBanner" role="alert"></div>
 
-      <div class="reminder">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z" fill="#f5b301" stroke="#0b1220" stroke-width="1.4" stroke-linejoin="round"/><path d="M12 9.5v4.6" stroke="#0b1220" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17.2" r="1.3" fill="#0b1220"/></svg>
-        <p><strong>Pode fechar sem medo:</strong> você continua logado por <strong>7 dias</strong> e, ao reabrir o site, entra direto e volta pro mapa. Enquanto o navegador estiver fechado, sua localização não é enviada pro grupo.</p>
-      </div>
+      <p class="hint" style="margin-top:10px">📍 Mantenha o app aberto em segundo plano para continuar marcando sua localização no mapa.</p>
 
       <div class="map-wrap" id="mapWrap">
         <div id="map"></div>
@@ -580,10 +576,17 @@
         <span id="panicBtnTitle">🆘 PÂNICO</span>
         <small id="panicBtnSub">Toque 2 vezes para alertar o grupo inteiro</small>
       </button>
+      <button id="checkinBtn" type="button" class="btn btn-primary hidden" style="min-height:56px;margin-top:10px">📍 Check-in — marcar onde estou agora</button>
 
       <h2 class="section-title">Motoristas no grupo <span class="count" id="driverCount"></span></h2>
       <div id="driverList"></div>
       <p class="empty-list hidden" id="emptyList">Ninguém compartilhando agora. Quando um colega entrar e compartilhar, ele aparece aqui e no mapa.</p>
+
+      <div class="card hidden" id="checkinCard">
+        <span class="field-label">📍 Check-ins do grupo</span>
+        <div id="checkinList"></div>
+        <p class="hint">Toque em <strong>Check-in</strong> pra marcar onde você está agora — o pin azul aparece no mapa pros colegas.</p>
+      </div>
 
       <div class="card hidden" id="dmInboxCard">
         <span class="field-label">💬 Mensagens privadas</span>
@@ -610,7 +613,7 @@
           <li><span class="k">Sua placa</span><span class="v" id="settingsPlate">—</span></li>
           <li><span class="k">Sessão neste aparelho</span><span class="v" id="settingsSession">—</span></li>
           <li id="adminRowMain"><span class="k">Administrador</span><span class="v" id="settingsAdmin">Hengel Zembruski</span></li>
-          <li id="adminRowSecond"><span class="k">Segundo administrador</span><span class="v">Leonardo Fernandes (Prisma) — administrador</span></li>
+          <li id="adminRowSecond"><span class="k">Segundo administrador</span><span class="v">Leonardo Fernandes — administrador</span></li>
         </ul>
         <div id="adminTools" class="hidden">
           <p class="hint" id="adminHint" style="margin-top:12px">Você entrou como administrador. Só administradores podem encerrar alertas dos colegas, remover motoristas e limpar os alertas do grupo. Pra dar os mesmos poderes ao Leonardo Fernandes, toque em <strong>“Promover a administrador”</strong> na ficha dele na lista de motoristas.</p>

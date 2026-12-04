@@ -657,6 +657,13 @@
         trailSyncPending = true; ownTrailHighWater = 0;
         migrateLegacyKeys();
         restoreMyTrail();
+        /* Isolamento total entre grupos: fecha a ficha aberta, o mapa e
+           qualquer alerta do grupo anterior antes de entrar no novo. */
+        destroyDetailMap();
+        $("driverDetail").classList.add("hidden");
+        $("panicOverlay").classList.add("hidden");
+        stopSiren();
+        if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; }
         me.isAdmin = isMainGroupCode(enteredCode)
           ? isAdminName(name)
           : (isCreatorOfCurrent() || promotedAdminNames.has(normName(name)));
@@ -793,14 +800,21 @@
         if (!p.carColor) { fail("Preencha a cor do seu carro no formulário acima primeiro."); $("carColorInput").focus(); return; }
         if (!p.plate) { fail("Preencha a placa do seu carro no formulário acima primeiro."); $("plateInput").focus(); return; }
         if (!p.services.length) { fail("Marque pelo menos um serviço no formulário acima primeiro."); return; }
-        var code = genGroupCode();
-        var g = { code: code, name: gname, mine: true, creatorId: myId };
-        addGroup(g);
-        setGroupCode(code);
-        enterGroup(p.name, p.car, p.carColor, p.plate, p.services, 0);
-        showCreatedCode(g);
-        syncCreateCard();
-        toast("Grupo “" + gname + "” criado! Compartilhe o código com a família.");
+        var btn = $("btnCreateGroup");
+        btn.disabled = true;
+        btn.textContent = "Criando grupo…";
+        ensureFreeCode(function (code) {
+          btn.disabled = false;
+          btn.textContent = "➕ Criar meu grupo";
+          if (!code) { fail("Não consegui gerar um código livre. Tente de novo."); return; }
+          var g = { code: code, name: gname, mine: true, creatorId: myId };
+          addGroup(g);
+          setGroupCode(code);
+          enterGroup(p.name, p.car, p.carColor, p.plate, p.services, 0);
+          showCreatedCode(g);
+          syncCreateCard();
+          toast("Grupo “" + gname + "” criado! Compartilhe o código com a família.");
+        });
       }
       function waShareText(g) {
         return "Entra no meu grupo " + g.name + " no Localizador Os Imparáveis! Abre o link https://localizador-imparaveis.vercel.app e digita o código " + g.code + " — aí a gente se vê no mapa ao vivo. 📍";
@@ -930,14 +944,31 @@
       /* Procura um grupo criado pelo código digitado: conecta no servidor e
          espera a ficha do grupo (mensagem guardada). Se não chegar nada em
          8 segundos, o código não existe ou foi digitado errado. */
-      function probeGroup(code, cb) {
+      function probeGroup(code, cb, timeoutMs) {
         probing = true;
         probeCb = cb;
         groupInfo = null;
         setGroupCode(code);
         connectMqtt();
         clearTimeout(probeTimer);
-        probeTimer = setTimeout(function () { if (probing) finishProbe(false); }, 8000);
+        probeTimer = setTimeout(function () { if (probing) finishProbe(false); }, timeoutMs || 8000);
+      }
+      /* Garante um código único pro grupo criado: procura no servidor se já
+         existe um grupo com esse código; se existir, gera outro (até 3x).
+         Cada grupo criado é pessoal: o código pertence a quem criou. */
+      function ensureFreeCode(cb) {
+        var code = genGroupCode();
+        var tries = 0;
+        function attempt() {
+          tries++;
+          probeGroup(code, function (ok) {
+            if (!ok) { cb(code); return; }
+            if (tries >= 3) { cb(null); return; }
+            code = genGroupCode();
+            attempt();
+          }, 3000);
+        }
+        attempt();
       }
       function finishProbe(ok) {
         if (!probing) return;
@@ -1082,17 +1113,4 @@
         if (kind === "pos") {
           if (!payload) { drivers.delete(id); knownPanicIds.delete(id); renderAll(true); return; }
           var p; try { p = JSON.parse(payload); } catch (e) { return; }
-          if (typeof p.lat !== "number" || typeof p.lng !== "number") return;
-          var isNewDriver = id !== myId && !drivers.has(id);
-          var d = drivers.get(id) || { id: id };
-          d.name = p.name || d.name || "Motorista";
-          if (p.car) d.car = p.car;
-          if (p.carColor) d.carColor = p.carColor;
-          if (p.plate) d.plate = p.plate;
-          d.services = Array.isArray(p.services) ? p.services : (d.services || []);
-          d.lat = p.lat; d.lng = p.lng; d.ts = p.ts || Date.now();
-          d.until = p.until || 0;
-          drivers.set(id, d);
-          addTrailPoint(id, p.lat, p.lng, d.ts);
-          renderAll(false);
-          if (isNewDriver) mayb
+          if (

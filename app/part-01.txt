@@ -1,4 +1,17 @@
-eJoinPopup(d);
+typeof p.lat !== "number" || typeof p.lng !== "number") return;
+          var isNewDriver = id !== myId && !drivers.has(id);
+          var d = drivers.get(id) || { id: id };
+          d.name = p.name || d.name || "Motorista";
+          if (p.car) d.car = p.car;
+          if (p.carColor) d.carColor = p.carColor;
+          if (p.plate) d.plate = p.plate;
+          d.services = Array.isArray(p.services) ? p.services : (d.services || []);
+          d.lat = p.lat; d.lng = p.lng; d.ts = p.ts || Date.now();
+          d.until = p.until || 0;
+          drivers.set(id, d);
+          addTrailPoint(id, p.lat, p.lng, d.ts);
+          renderAll(false);
+          if (isNewDriver) maybeJoinPopup(d);
         } else if (kind === "panic") {
           var dr = drivers.get(id) || { id: id, name: "Motorista", services: [] };
           if (!payload) {

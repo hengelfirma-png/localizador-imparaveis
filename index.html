@@ -1,0 +1,642 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0b1220" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Os Imparáveis" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="icon" href="data:," />
+    <title>Localizador Grupo Os Imparáveis</title>
+    <link rel="stylesheet" href="maplibre.css" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0b1220;
+        --bg2: #0e1628;
+        --card: #141f36;
+        --card2: #182540;
+        --line: #26355a;
+        --text: #f2f5fb;
+        --muted: #a7b3cc;
+        --accent: #f5b301;
+        --accent-ink: #1a1405;
+        --green: #2fbf71;
+        --red: #e5322d;
+        --red-dark: #8f1611;
+        --radius: 16px;
+        --shadow: 0 10px 30px rgba(0,0,0,.45);
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          color-scheme: light;
+          --bg: #eef1f7;
+          --bg2: #e6ebf4;
+          --card: #ffffff;
+          --card2: #f4f6fb;
+          --line: #d3dcee;
+          --text: #131c30;
+          --muted: #5a6a8a;
+          --shadow: 0 10px 24px rgba(20,35,70,.12);
+        }
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; }
+      body {
+        font-family: "Archivo", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        -webkit-font-smoothing: antialiased;
+      }
+      button, input, select { font: inherit; }
+      button { cursor: pointer; }
+      .wrap { max-width: 560px; margin: 0 auto; padding: 16px 14px 40px; }
+
+      /* ---------- Gate ---------- */
+      .gate-hero { padding: 18px 4px 6px; text-align: left; }
+      .gate-kicker {
+        display: inline-flex; align-items: center; gap: 8px;
+        font-size: 12px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase;
+        color: var(--accent);
+      }
+      .gate-kicker::before { content: ""; width: 22px; height: 3px; background: var(--accent); border-radius: 2px; }
+      h1 { font-size: 31px; line-height: 1.08; font-weight: 900; margin: 10px 0 8px; letter-spacing: -.01em; }
+      .gate-sub { color: var(--muted); font-size: 15.5px; line-height: 1.45; margin: 0 0 6px; }
+      .card {
+        background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+        padding: 16px; margin-top: 14px; box-shadow: var(--shadow);
+      }
+      .field-label { display: block; font-size: 13px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+      .text-input {
+        width: 100%; min-height: 56px; border-radius: 12px; border: 1.5px solid var(--line);
+        background: var(--bg2); color: var(--text); padding: 12px 14px; font-size: 18px; font-weight: 600;
+      }
+      .text-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+      .code-input { text-transform: uppercase; letter-spacing: .35em; font-weight: 900; text-align: center; font-size: 22px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+      .chip {
+        min-height: 48px; padding: 10px 16px; border-radius: 999px; border: 1.5px solid var(--line);
+        background: var(--bg2); color: var(--text); font-weight: 700; font-size: 15.5px;
+        display: inline-flex; align-items: center; gap: 8px;
+      }
+      .chip .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+      .chip[aria-pressed="true"] { border-color: var(--accent); background: rgba(245,179,1,.14); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent); }
+      .chip.sel { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+      .btn {
+        display: flex; align-items: center; justify-content: center; gap: 10px;
+        width: 100%; min-height: 60px; border: none; border-radius: 14px;
+        font-size: 18px; font-weight: 800; padding: 14px 18px; text-align: center;
+      }
+      .btn-primary { background: var(--accent); color: var(--accent-ink); }
+      .btn-primary:active { transform: scale(.99); }
+      .btn-ghost { background: var(--card2); color: var(--text); border: 1.5px solid var(--line); }
+      .btn-danger { background: var(--red); color: #fff; }
+      .form-error { display: none; color: #ff7a72; font-weight: 700; font-size: 15px; margin-top: 10px; line-height: 1.4; }
+      .form-error.show { display: block; }
+      @media (prefers-color-scheme: light) { .form-error { color: #b3261e; } }
+
+      .reminder {
+        display: flex; gap: 12px; align-items: flex-start;
+        background: rgba(245,179,1,.12); border: 1.5px solid var(--accent);
+        border-radius: var(--radius); padding: 14px 16px; margin-top: 14px;
+      }
+      .reminder svg { flex: none; margin-top: 1px; }
+      .reminder p { margin: 0; font-size: 15px; line-height: 1.45; font-weight: 600; }
+      .reminder strong { color: var(--accent); }
+      @media (prefers-color-scheme: light) { .reminder strong { color: #8a6400; } }
+
+      .credits { text-align: center; color: var(--muted); font-size: 13.5px; margin-top: 22px; }
+      .credits strong { color: var(--text); }
+
+      /* ---------- Main ---------- */
+      .hidden { display: none !important; }
+      .topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 4px; }
+      .topbar .group-name { font-size: 19px; font-weight: 900; line-height: 1.15; }
+      .topbar .group-sub { font-size: 12.5px; color: var(--muted); font-weight: 600; }
+      .status-pill {
+        display: inline-flex; align-items: center; gap: 7px; flex: none;
+        font-size: 12.5px; font-weight: 800; padding: 8px 12px; border-radius: 999px;
+        border: 1.5px solid var(--line); background: var(--card); color: var(--muted);
+      }
+      .status-pill .sdot { width: 9px; height: 9px; border-radius: 50%; background: #8a94a8; }
+      .status-pill.on { color: var(--text); }
+      .status-pill.on .sdot { background: var(--green); box-shadow: 0 0 0 4px rgba(47,191,113,.18); }
+      .status-pill.warn .sdot { background: var(--accent); }
+
+      #panicBanner {
+        display: none; margin-top: 14px; border-radius: var(--radius);
+        background: var(--red); color: #fff; padding: 14px 16px;
+        animation: panicflash 1s steps(2, start) infinite;
+      }
+      #panicBanner.show { display: block; }
+      @keyframes panicflash { 50% { background: var(--red-dark); } }
+      @media (prefers-reduced-motion: reduce) { #panicBanner { animation: none; } .pin--panic { animation: none !important; } }
+      #panicBanner h2 { margin: 0 0 4px; font-size: 19px; font-weight: 900; letter-spacing: .02em; }
+      #panicBanner p { margin: 0; font-size: 14.5px; line-height: 1.45; font-weight: 600; }
+      #panicBanner .btn { margin-top: 10px; min-height: 52px; background: #fff; color: var(--red-dark); font-size: 16px; }
+
+      .map-wrap { margin-top: 14px; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); box-shadow: var(--shadow); background: #dfe7f2; }
+      #map { width: 100%; height: 46vh; min-height: 300px; }
+      .map-placeholder {
+        height: 46vh; min-height: 300px; display: flex; flex-direction: column; gap: 8px;
+        align-items: center; justify-content: center; text-align: center; padding: 24px;
+        color: var(--muted); font-weight: 600; font-size: 15px; line-height: 1.5;
+      }
+      .map-note { padding: 12px 16px; font-size: 14px; color: var(--muted); line-height: 1.45; }
+
+      .pin {
+        width: 38px; height: 38px; border-radius: 50% 50% 50% 6px; transform: rotate(-45deg);
+        background: var(--accent); border: 2.5px solid #fff;
+        display: flex; align-items: center; justify-content: center;
+        box-shadow: 0 4px 12px rgba(0,0,0,.5);
+      }
+      .pin span { transform: rotate(45deg); font-size: 13px; font-weight: 900; color: #1a1405; }
+      .pin--me { background: #2fbf71; }
+      .pin--me span { color: #06180d; }
+      .pin--panic { background: var(--red); animation: pinpulse 1s ease-in-out infinite; }
+      .pin--panic span { color: #fff; }
+      @keyframes pinpulse { 50% { box-shadow: 0 0 0 10px rgba(229,50,45,.35); } }
+
+      /* Pino com o primeiro nome do motorista + bolinha de online */
+      .pin-wrap { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+      .pin-name {
+        display: inline-flex; align-items: center; gap: 5px;
+        background: rgba(8,12,24,.88); color: #fff;
+        font-size: 11px; font-weight: 800; line-height: 1; letter-spacing: .01em;
+        padding: 4px 8px; border-radius: 999px; border: 1.5px solid #fff;
+        white-space: nowrap; max-width: 120px; overflow: hidden; text-overflow: ellipsis;
+        box-shadow: 0 2px 8px rgba(0,0,0,.45);
+      }
+      .pin-wrap--panic .pin-name { background: var(--red); }
+      .odot {
+        width: 8px; height: 8px; border-radius: 50%; background: var(--green);
+        display: inline-block; flex: none; box-shadow: 0 0 0 3px rgba(47,191,113,.25);
+      }
+      .pin-name .odot { width: 7px; height: 7px; box-shadow: none; }
+      .online-tag { display: inline-flex; align-items: center; gap: 5px; color: var(--green); font-weight: 800; }
+      .badge-online { color: var(--green); border-color: rgba(47,191,113,.55); }
+
+      /* Popup rápido de "motorista entrou / está online" */
+      .join-popup {
+        position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 50%;
+        transform: translateX(-50%) translateY(-10px);
+        display: inline-flex; align-items: center; gap: 9px;
+        background: #101c33; color: #f2f5fb; border: 1.5px solid var(--green); border-radius: 999px;
+        padding: 11px 18px; font-size: 15px; font-weight: 700; line-height: 1.3;
+        opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s;
+        z-index: 70; max-width: calc(100vw - 24px); text-align: center;
+        box-shadow: 0 12px 30px rgba(0,0,0,.5);
+      }
+      .join-popup.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+      .join-popup strong { font-weight: 900; }
+
+      /* Popup de pânico em tela cheia, piscando, com sirene */
+      .panic-overlay {
+        position: fixed; inset: 0; z-index: 80;
+        display: flex; align-items: center; justify-content: center;
+        padding: 22px calc(18px + env(safe-area-inset-right)) calc(22px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));
+        background: var(--red); color: #fff; text-align: center;
+        animation: panicflash .8s steps(2, start) infinite;
+      }
+      .panic-overlay-inner { width: 100%; max-width: 480px; }
+      .panic-overlay-title { font-size: 46px; font-weight: 900; letter-spacing: .03em; line-height: 1.05; }
+      .panic-overlay-name { font-size: 30px; font-weight: 900; line-height: 1.15; margin-top: 10px; overflow-wrap: break-word; }
+      .panic-overlay-sub { font-size: 17px; font-weight: 700; line-height: 1.45; margin: 8px 0 0; white-space: pre-line; }
+      .panic-overlay-actions { display: grid; gap: 10px; margin-top: 22px; }
+      .panic-overlay-actions .btn { min-height: 58px; font-size: 17px; border-radius: 14px; }
+      .panic-overlay-route { background: #fff; color: var(--red-dark); text-decoration: none; }
+      .panic-overlay-close { background: rgba(0,0,0,.28); color: #fff; border: 2px solid #fff; }
+      .panic-overlay-clear { background: #fff; color: var(--red-dark); }
+      @media (prefers-reduced-motion: reduce) { .panic-overlay { animation: none; } }
+
+      .share-status {
+        display: flex; align-items: center; gap: 12px; margin-top: 14px;
+        background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px;
+      }
+      .share-status .pulse { width: 12px; height: 12px; border-radius: 50%; background: var(--green); flex: none; box-shadow: 0 0 0 5px rgba(47,191,113,.16); }
+      .share-status .pulse.off { background: #8a94a8; box-shadow: none; }
+      .share-status p { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; }
+      .share-status small { color: var(--muted); font-weight: 600; }
+
+      #panicBtn {
+        margin-top: 14px; min-height: 84px; border-radius: 20px; border: 3px solid #ff8a80;
+        background: linear-gradient(180deg, #f04438, #c81e1e); color: #fff;
+        font-size: 24px; font-weight: 900; letter-spacing: .04em; width: 100%;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+        box-shadow: 0 12px 28px rgba(229,50,45,.35);
+      }
+      #panicBtn small { font-size: 13.5px; font-weight: 700; letter-spacing: 0; opacity: .92; }
+      #panicBtn.armed { background: #fff; color: var(--red-dark); border-color: var(--red); }
+      #panicBtn.active { background: var(--card); color: #ff7a72; border-color: var(--red); box-shadow: none; }
+
+      .section-title { font-size: 17px; font-weight: 900; margin: 22px 0 4px; display: flex; align-items: baseline; gap: 8px; }
+      .section-title .count { color: var(--muted); font-size: 13.5px; font-weight: 700; }
+
+      .driver-card {
+        background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+        padding: 14px 16px; margin-top: 10px;
+      }
+      .driver-card.panicking { border-color: var(--red); box-shadow: 0 0 0 1.5px var(--red); }
+      .driver-card.map-selected { border-color: var(--accent); box-shadow: 0 0 0 1.5px var(--accent); }
+      .driver-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+      .driver-name { font-size: 18px; font-weight: 900; line-height: 1.2; }
+      .driver-name .you { font-size: 11.5px; font-weight: 800; color: var(--accent-ink); background: var(--accent); border-radius: 999px; padding: 2px 8px; vertical-align: 2px; margin-left: 6px; }
+      .driver-name .admin-tag { font-size: 11.5px; font-weight: 800; color: #fff; background: #37507e; border-radius: 999px; padding: 2px 8px; vertical-align: 2px; margin-left: 6px; }
+      .driver-updated { font-size: 13px; color: var(--muted); font-weight: 600; white-space: nowrap; padding-top: 3px; }
+      .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+      .badge {
+        display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 800;
+        padding: 5px 10px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line);
+      }
+      .badge .dot { width: 8px; height: 8px; border-radius: 50%; }
+      .driver-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+      .driver-actions .btn { width: auto; flex: 1 1 auto; min-height: 52px; font-size: 16px; border-radius: 12px; padding: 10px 14px; }
+      .btn-route { background: var(--accent); color: var(--accent-ink); }
+      .btn-mini { background: var(--card2); color: var(--text); border: 1.5px solid var(--line); }
+      .btn-mini.danger { color: #ff7a72; border-color: var(--red); }
+      @media (prefers-color-scheme: light) { .btn-mini.danger { color: #b3261e; } }
+      .car-line { margin-top: 10px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 15px; font-weight: 700; }
+      .plate-badge {
+        display: inline-block; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        font-weight: 900; letter-spacing: .14em; font-size: 14px; line-height: 1.3;
+        background: #f2f5fb; color: #101c33; border: 2px solid #101c33; border-top-width: 5px;
+        border-radius: 6px; padding: 2px 9px 3px;
+      }
+      .plate-input { text-transform: uppercase; letter-spacing: .14em; font-weight: 800; }
+      .panic-line { margin-top: 10px; font-weight: 800; color: #ff7a72; font-size: 14.5px; }
+      @media (prefers-color-scheme: light) { .panic-line { color: #b3261e; } }
+      .empty-list { color: var(--muted); font-weight: 600; font-size: 15px; line-height: 1.5; padding: 14px 2px 0; }
+
+      .rec-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+      .rec-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--red); animation: pinpulse 1s infinite; display: none; }
+      .recording .rec-dot { display: block; }
+      .rec-time { font-weight: 900; font-size: 17px; display: none; }
+      .recording .rec-time { display: block; }
+      .hint { font-size: 13.5px; color: var(--muted); line-height: 1.5; margin: 8px 0 0; font-weight: 600; }
+      .stack { display: grid; gap: 10px; margin-top: 12px; }
+      .settings-list { margin: 0; padding: 0; list-style: none; }
+      .settings-list li { display: flex; justify-content: space-between; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+      .settings-list li:last-child { border-bottom: none; }
+      .settings-list .k { color: var(--muted); font-weight: 700; flex: none; }
+      .settings-list .v { font-weight: 800; text-align: right; }
+      .toast {
+        position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(20px);
+        background: #101c33; color: #f2f5fb; border: 1px solid var(--line); border-radius: 12px;
+        padding: 12px 18px; font-weight: 700; font-size: 15px; opacity: 0; pointer-events: none;
+        transition: opacity .25s, transform .25s; z-index: 60; max-width: calc(100vw - 32px); text-align: center;
+        box-shadow: var(--shadow);
+      }
+      .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+      /* ---------- Ficha do motorista / rota / mensagens ---------- */
+      .driver-card { cursor: pointer; }
+      .km-line { margin: 10px 0 0; font-size: 14.5px; font-weight: 700; color: var(--muted); }
+      .km-line strong { color: var(--text); }
+      .unread-badge {
+        display: inline-block; min-width: 20px; text-align: center;
+        background: var(--red); color: #fff; font-size: 11.5px; font-weight: 900;
+        border-radius: 999px; padding: 1px 6px; margin-left: 4px; vertical-align: 1px;
+      }
+      .detail-overlay {
+        position: fixed; inset: 0; z-index: 55;
+        background: rgba(4,8,18,.62);
+        display: flex; align-items: flex-end; justify-content: center;
+      }
+      .detail-sheet {
+        width: 100%; max-width: 560px; max-height: 88vh; overflow-y: auto;
+        background: var(--card); border: 1px solid var(--line); border-bottom: none;
+        border-radius: 20px 20px 0 0; padding: 18px 16px calc(20px + env(safe-area-inset-bottom));
+        box-shadow: var(--shadow);
+      }
+      .detail-head { display: flex; align-items: flex-start; gap: 12px; }
+      .detail-avatar {
+        width: 52px; height: 52px; border-radius: 50%; flex: none;
+        background: var(--accent); color: var(--accent-ink);
+        display: flex; align-items: center; justify-content: center;
+        font-size: 19px; font-weight: 900; border: 2.5px solid #fff;
+      }
+      .detail-avatar.me { background: var(--green); color: #06180d; }
+      .detail-close {
+        margin-left: auto; flex: none; width: 44px; height: 44px; border-radius: 50%;
+        border: 1.5px solid var(--line); background: var(--card2); color: var(--text);
+        font-size: 18px; font-weight: 900;
+      }
+      .detail-sec-title { font-size: 15px; font-weight: 900; margin: 18px 0 8px; letter-spacing: .02em; }
+      .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+      .stat-box { background: var(--card2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+      .stat-box .sv { font-size: 20px; font-weight: 900; line-height: 1.15; }
+      .stat-box .sk { font-size: 12px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+      .trail-box { background: var(--card2); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+      .trail-box svg { width: 100%; height: auto; display: block; }
+      .trail-box p { margin: 0; font-size: 14px; font-weight: 600; color: var(--muted); line-height: 1.45; }
+      /* Mapa de verdade da rota (com ruas), dentro da ficha do motorista */
+      .trail-map { width: 100%; height: 300px; border-radius: 10px; overflow: hidden; background: #dfe7f2; }
+      .trail-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 10px; font-size: 13.5px; font-weight: 800; }
+      .trail-legend .lg-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.25); vertical-align: -1px; }
+      .trail-map-hint { margin-top: 8px !important; }
+      .trail-pin {
+        display: inline-flex; align-items: center; gap: 4px;
+        font-size: 11px; font-weight: 800; line-height: 1; white-space: nowrap;
+        padding: 5px 9px; border-radius: 999px; border: 1.5px solid #fff;
+        box-shadow: 0 2px 8px rgba(0,0,0,.4);
+      }
+      .trail-pin--start { background: #1e7d46; color: #fff; }
+      .trail-pin--end { background: var(--accent); color: var(--accent-ink); }
+      .trail-dot { display: block; width: 9px; height: 9px; border-radius: 50%; background: #14213d; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+      .dm-thread { display: grid; gap: 8px; max-height: 260px; overflow-y: auto; padding: 4px 0; }
+      .dm-msg { max-width: 85%; padding: 9px 12px; border-radius: 14px; font-size: 15px; line-height: 1.4; font-weight: 600; }
+      .dm-msg .dm-when { display: block; font-size: 11.5px; font-weight: 700; opacity: .75; margin-top: 3px; }
+      .dm-msg.them { background: var(--card2); border: 1px solid var(--line); justify-self: start; border-bottom-left-radius: 4px; }
+      .dm-msg.mine { background: var(--accent); color: var(--accent-ink); justify-self: end; border-bottom-right-radius: 4px; }
+      .dm-empty { color: var(--muted); font-size: 14px; font-weight: 600; line-height: 1.45; }
+      .dm-form { display: flex; gap: 8px; margin-top: 10px; }
+      .dm-form textarea {
+        flex: 1; min-height: 52px; max-height: 110px; resize: vertical;
+        border-radius: 12px; border: 1.5px solid var(--line);
+        background: var(--bg2); color: var(--text); padding: 12px; font: inherit; font-size: 15.5px; font-weight: 600;
+      }
+      .dm-form textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+      .dm-form .btn { width: auto; flex: none; min-height: 52px; font-size: 16px; border-radius: 12px; padding: 10px 16px; }
+      .dm-inbox-row {
+        display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+        background: var(--card2); border: 1px solid var(--line); border-radius: 12px;
+        padding: 12px 14px; margin-top: 8px; color: var(--text);
+      }
+      .dm-inbox-row .dm-who { font-weight: 900; font-size: 15.5px; }
+      .dm-inbox-row .dm-last { color: var(--muted); font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+      /* ---------- Copyable group code ---------- */
+      .code-cell { display: inline-flex; align-items: center; gap: 10px; }
+      .code-val {
+        font: inherit; font-weight: 900; letter-spacing: .18em; color: var(--accent);
+        background: none; border: none; padding: 4px 2px; cursor: pointer;
+      }
+      .code-val:active { opacity: .7; }
+      .copy-btn {
+        flex: none; min-height: 40px; padding: 8px 14px; border-radius: 10px;
+        border: 1.5px solid var(--accent); background: rgba(245,179,1,.12);
+        color: var(--text); font-size: 14px; font-weight: 800;
+      }
+      .copy-btn.copied { background: var(--green); border-color: var(--green); color: #06180d; }
+      .session-note strong { color: var(--accent); }
+      @media (prefers-color-scheme: light) { .session-note strong { color: #8a6400; } }
+
+      /* ---------- Location permission ---------- */
+      .loc-status {
+        display: flex; align-items: center; gap: 10px;
+        font-size: 15px; font-weight: 700; line-height: 1.4; margin: 0 0 12px;
+      }
+      .loc-status .ldot { width: 11px; height: 11px; border-radius: 50%; background: #8a94a8; flex: none; }
+      .loc-status.ok .ldot { background: var(--green); box-shadow: 0 0 0 4px rgba(47,191,113,.18); }
+      .loc-status.denied .ldot { background: var(--red); box-shadow: 0 0 0 4px rgba(229,50,45,.18); }
+      .loc-status.waiting .ldot { background: var(--accent); box-shadow: 0 0 0 4px rgba(245,179,1,.16); }
+      .loc-help {
+        display: none; margin-top: 12px; background: var(--card2); border: 1px solid var(--line);
+        border-radius: 12px; padding: 12px 14px;
+      }
+      .loc-help.show { display: block; }
+      .loc-help p { margin: 0 0 8px; font-size: 14.5px; font-weight: 800; }
+      .loc-help ol { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.55; font-weight: 600; color: var(--muted); }
+      .loc-help ol strong { color: var(--text); }
+      /* Listra fina de localização no topo da página */
+      .loc-strip { margin: 0 0 14px; }
+      .loc-strip-btn {
+        display: flex; align-items: center; justify-content: center; gap: 8px;
+        width: 100%; min-height: 44px; padding: 9px 14px;
+        background: var(--red); color: #fff; border: none; border-radius: 10px;
+        font-size: 15.5px; font-weight: 800; letter-spacing: .01em;
+        box-shadow: 0 4px 14px rgba(229,50,45,.30);
+      }
+      .loc-strip-btn:active { transform: scale(.99); }
+      .loc-strip:has(.loc-status.ok) .loc-strip-btn { background: var(--green); color: #06180d; box-shadow: none; }
+      .loc-strip .loc-status { font-size: 13px; margin: 8px 2px 0; }
+      .loc-strip .loc-help { margin-top: 10px; }
+      .loc-strip .btn { min-height: 46px; font-size: 15px; border-radius: 10px; }
+      #locBanner {
+        display: none; margin: 0 0 12px; border-radius: 12px;
+        background: rgba(229,50,45,.12); border: 1.5px solid var(--red);
+        padding: 10px 12px;
+      }
+      #locBanner.show { display: block; }
+      #locBanner h2 { margin: 0 0 2px; font-size: 15px; font-weight: 900; }
+      #locBanner p { margin: 0 0 8px; font-size: 13px; line-height: 1.4; font-weight: 600; }
+      #locBanner .btn { min-height: 44px; font-size: 15px; border-radius: 10px; }
+      #btnAllowLocMain { background: var(--red); color: #fff; }
+      #locBanner .loc-help { background: var(--card); }
+    </style>
+  </head>
+  <body>
+    <!-- ======================= GATE ======================= -->
+    <main id="screen-gate" class="wrap">
+      <div class="loc-strip" id="locCard">
+        <button type="button" class="loc-strip-btn" id="btnAllowLocGate">📍 Permitir minha localização</button>
+        <p class="loc-status" id="locStatusGate"><span class="ldot"></span><span id="locStatusGateText">Sem a localização permitida, você não aparece no mapa do grupo.</span></p>
+        <p class="hint" id="embedHintGate" style="display:none"><strong>Você abriu esta página dentro de outro aplicativo.</strong> Essa janela pode não repassar sua localização pra cá, mesmo com tudo liberado no celular. Copie o link do Localizador e abra direto no <strong>Chrome</strong> (Android) ou no <strong>Safari</strong> (iPhone) — é o mesmo grupo, mesmo código do grupo.</p>
+        <a class="btn btn-primary" id="btnOpenBrowserGate" href="https://localizador-imparaveis.vercel.app" target="_blank" rel="noopener" style="display:none;text-decoration:none;margin-top:10px;background:#2fbf71;color:#06180d">🌐 Abrir no navegador (Chrome/Brave)</a>
+        <div class="loc-help" id="locHelpGate">
+          <p>A localização está bloqueada. Libere assim:</p>
+          <ol>
+            <li><strong>Abriu dentro do Muse ou de outro aplicativo?</strong> Toque no botão verde <strong>“Abrir no navegador (Chrome/Brave)”</strong> aqui na tela — a janela de dentro do aplicativo não repassa a localização pra página. No navegador é o mesmo grupo, mesmo código do grupo.</li>
+            <li><strong>No Chrome/Brave (Android):</strong> toque no ícone de cadeado/ajustes ao lado do endereço → <strong>Permissões</strong> → <strong>Localização</strong> → <strong>Permitir</strong>. Se não aparecer “Permissões” ali: <strong>três pontinhos → Configurações → Configurações do site → Localização</strong> → procure <strong>muse.ai</strong> em “Bloqueado” → <strong>Permitir</strong>.</li>
+            <li><strong>Se mesmo assim ele não perguntar:</strong> três pontinhos → <strong>Configurações → Configurações do site → Todos os sites → muse.ai → Limpar e redefinir</strong>. Depois recarregue a página e toque no botão de novo — o navegador volta a perguntar do zero.</li>
+            <li><strong>Confira o celular:</strong> a <strong>Localização (GPS)</strong> precisa estar ligada, e em <strong>Configurações do celular → Apps → Chrome/Brave → Permissões → Localização</strong> precisa estar em <strong>Permitir</strong>. No iPhone: <strong>Ajustes → Privacidade e Segurança → Serviços de Localização</strong>, ligado e permitido pro navegador.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="gate-hero">
+        <span class="gate-kicker">Grupo fechado · Só com código</span>
+        <h1>Localizador Grupo Os Imparáveis</h1>
+        <p class="gate-sub">Localização ao vivo dos motoristas do grupo. Digite o código, seu nome, seu carro, a cor dele e a placa, e os serviços que você está fazendo — e pronto, o grupo inteiro te vê no mapa.</p>
+      </div>
+
+      <form id="gateForm" novalidate>
+        <div class="card">
+          <label class="field-label" for="codeInput">Código do grupo</label>
+          <input id="codeInput" class="text-input code-input" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" maxlength="6" placeholder="______" />
+        </div>
+
+        <div class="card">
+          <label class="field-label" for="nameInput">Seu nome</label>
+          <input id="nameInput" class="text-input" type="text" autocomplete="name" maxlength="30" placeholder="Ex.: Carlos" />
+        </div>
+
+        <div class="card">
+          <label class="field-label" for="carInput">Seu carro (modelo) — obrigatório</label>
+          <input id="carInput" class="text-input" type="text" autocomplete="off" maxlength="40" placeholder="Ex.: Prisma, Voyage, Onix, HB20…" />
+        </div>
+
+        <div class="card">
+          <label class="field-label" for="carColorInput">Cor do carro — obrigatória</label>
+          <input id="carColorInput" class="text-input" type="text" autocomplete="off" maxlength="20" placeholder="Ex.: Prata, Branco, Preto, Vermelho…" />
+        </div>
+
+        <div class="card">
+          <label class="field-label" for="plateInput">Placa do carro — obrigatória</label>
+          <input id="plateInput" class="text-input plate-input" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" maxlength="8" placeholder="Digite a placa do seu carro" />
+          <p class="hint">Sem carro, cor e placa preenchidos, você não entra no grupo. É assim que os colegas te identificam na rua e no mapa.</p>
+        </div>
+
+        <div class="card">
+          <span class="field-label" id="svcLabel">Serviços que você está fazendo (pode marcar vários)</span>
+          <div class="chips" id="serviceChips" role="group" aria-labelledby="svcLabel"></div>
+        </div>
+
+        <div class="card">
+          <span class="field-label" id="durLabel">Compartilhar por quanto tempo?</span>
+          <div class="chips" id="durationChips" role="group" aria-labelledby="durLabel"></div>
+        </div>
+
+        <p class="form-error" id="gateError" role="alert"></p>
+
+        <div style="margin-top:16px">
+          <button type="submit" class="btn btn-primary" id="enterBtn">Entrar e compartilhar localização</button>
+        </div>
+        <p class="hint session-note" id="sessionHint">🔒 Ao entrar, seu nome, carro, cor e placa ficam salvos <strong>neste aparelho e neste navegador por 7 dias</strong>: se fechar o site sem querer, é só reabrir que você entra direto, sem digitar tudo de novo. Depois de 7 dias, ele pede pra entrar de novo. Pra sair antes e apagar seus dados deste aparelho, use <strong>“Sair do grupo”</strong> lá dentro.</p>
+      </form>
+
+      <div class="reminder">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z" fill="#f5b301" stroke="#0b1220" stroke-width="1.4" stroke-linejoin="round"/><path d="M12 9.5v4.6" stroke="#0b1220" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17.2" r="1.3" fill="#0b1220"/></svg>
+        <p><strong>Fechou sem querer? Sem problema.</strong> Depois de entrar, você fica logado por <strong>7 dias</strong> neste aparelho: é só reabrir o site que você entra direto e volta a compartilhar. Só atenção: enquanto o navegador estiver fechado, sua posição não é enviada pro grupo — reabriu, voltou pro mapa.</p>
+      </div>
+
+      <p class="credits">Criado por <strong>Hengel Zembruski</strong></p>
+    </main>
+
+    <!-- ======================= MAIN ======================= -->
+    <main id="screen-main" class="wrap hidden">
+      <div id="locBanner" role="alert">
+        <h2>📍 Localização não permitida</h2>
+        <p>Sem a localização, você <strong>não aparece no mapa</strong> pros colegas. Toque no botão e, quando o navegador perguntar, toque em <strong>Permitir</strong>.</p>
+        <button type="button" class="btn" id="btnAllowLocMain">📍 Permitir minha localização</button>
+        <p class="hint" id="embedHintMain" style="display:none"><strong>Você abriu esta página dentro de outro aplicativo.</strong> Essa janela pode não repassar sua localização pra cá, mesmo com tudo liberado no celular. Copie o link do Localizador e abra direto no <strong>Chrome</strong> (Android) ou no <strong>Safari</strong> (iPhone) — é o mesmo grupo, mesmo código do grupo.</p>
+        <a class="btn btn-primary" id="btnOpenBrowserMain" href="https://localizador-imparaveis.vercel.app" target="_blank" rel="noopener" style="display:none;text-decoration:none;margin-top:10px;background:#2fbf71;color:#06180d">🌐 Abrir no navegador (Chrome/Brave)</a>
+        <div class="loc-help" id="locHelpMain">
+          <p>Não apareceu nenhuma pergunta? A localização está bloqueada. Libere assim:</p>
+          <ol>
+            <li><strong>Abriu dentro do Muse ou de outro aplicativo?</strong> Toque no botão verde <strong>“Abrir no navegador (Chrome/Brave)”</strong> aqui na tela — a janela de dentro do aplicativo não repassa a localização pra página. No navegador é o mesmo grupo, mesmo código do grupo.</li>
+            <li><strong>No Chrome/Brave (Android):</strong> toque no ícone de cadeado/ajustes ao lado do endereço → <strong>Permissões</strong> → <strong>Localização</strong> → <strong>Permitir</strong>. Se não aparecer “Permissões” ali: <strong>três pontinhos → Configurações → Configurações do site → Localização</strong> → procure <strong>muse.ai</strong> em “Bloqueado” → <strong>Permitir</strong>.</li>
+            <li><strong>Se mesmo assim ele não perguntar:</strong> três pontinhos → <strong>Configurações → Configurações do site → Todos os sites → muse.ai → Limpar e redefinir</strong>. Depois recarregue a página e toque no botão de novo — o navegador volta a perguntar do zero.</li>
+            <li><strong>Confira o celular:</strong> a <strong>Localização (GPS)</strong> precisa estar ligada, e em <strong>Configurações do celular → Apps → Chrome/Brave → Permissões → Localização</strong> precisa estar em <strong>Permitir</strong>. No iPhone: <strong>Ajustes → Privacidade e Segurança → Serviços de Localização</strong>, ligado e permitido pro navegador.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="topbar">
+        <div>
+          <div class="group-name">Os Imparáveis</div>
+          <div class="group-sub" id="meLine">—</div>
+        </div>
+        <span class="status-pill" id="connPill"><span class="sdot"></span><span id="connText">Conectando…</span></span>
+      </div>
+
+      <div id="panicBanner" role="alert"></div>
+
+      <div class="reminder">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z" fill="#f5b301" stroke="#0b1220" stroke-width="1.4" stroke-linejoin="round"/><path d="M12 9.5v4.6" stroke="#0b1220" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17.2" r="1.3" fill="#0b1220"/></svg>
+        <p><strong>Pode fechar sem medo:</strong> você continua logado por <strong>7 dias</strong> e, ao reabrir o site, entra direto e volta pro mapa. Enquanto o navegador estiver fechado, sua localização não é enviada pro grupo.</p>
+      </div>
+
+      <div class="map-wrap" id="mapWrap">
+        <div id="map"></div>
+        <div class="map-placeholder hidden" id="mapPlaceholder">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 21s-7-5.6-7-11a7 7 0 1 1 14 0c0 5.4-7 11-7 11Z" stroke="#a7b3cc" stroke-width="1.6"/><circle cx="12" cy="10" r="2.6" fill="#a7b3cc"/></svg>
+          <span>Aguardando as primeiras posições do grupo…<br />Assim que alguém compartilhar, os pinos aparecem aqui.</span>
+        </div>
+        <div class="map-note hidden" id="mapFallbackNote">O mapa não pôde ser carregado neste aparelho. Sem problema: use a lista abaixo — o botão <strong>Rota</strong> abre a navegação até cada colega.</div>
+      </div>
+
+      <div class="share-status">
+        <span class="pulse off" id="sharePulse"></span>
+        <p id="shareText">Você ainda não está compartilhando.<br /><small>Ative para aparecer no mapa do grupo.</small></p>
+      </div>
+
+      <button id="panicBtn" type="button">
+        <span id="panicBtnTitle">🆘 PÂNICO</span>
+        <small id="panicBtnSub">Toque 2 vezes para alertar o grupo inteiro</small>
+      </button>
+
+      <h2 class="section-title">Motoristas no grupo <span class="count" id="driverCount"></span></h2>
+      <div id="driverList"></div>
+      <p class="empty-list hidden" id="emptyList">Ninguém compartilhando agora. Quando um colega entrar e compartilhar, ele aparece aqui e no mapa.</p>
+
+      <div class="card hidden" id="dmInboxCard">
+        <span class="field-label">💬 Mensagens privadas</span>
+        <div id="dmInboxList"></div>
+        <p class="hint">Toque numa conversa pra abrir a ficha do motorista e responder. Só você e ele veem a conversa.</p>
+      </div>
+
+      <div class="card" id="controlsCard">
+        <span class="field-label">Meu compartilhamento</span>
+        <div class="stack" style="margin-top:0">
+          <button type="button" class="btn btn-ghost" id="btnStop" style="min-height:56px">Encerrar compartilhamento</button>
+          <button type="button" class="btn btn-ghost hidden" id="btnShareAgain" style="min-height:56px">Compartilhar de novo</button>
+        </div>
+        <p class="hint">Toque num motorista <strong>no mapa ou na lista</strong> pra ver os dados dele, a <strong>rota que ele fez hoje</strong> e os <strong>km rodados</strong> — e mandar uma <strong>mensagem privada</strong> pra ele.</p>
+      </div>
+
+      <div class="card" id="groupCard">
+        <span class="field-label">Grupo e configurações</span>
+        <ul class="settings-list">
+          <li><span class="k">Grupo</span><span class="v">Os Imparáveis</span></li>
+          <li><span class="k">Código do grupo</span><span class="v code-cell"><button type="button" class="code-val" id="codeTextBtn" title="Toque para copiar o código">••••••</button><button type="button" class="copy-btn" id="btnCopyCode">📋 Copiar</button></span></li>
+          <li><span class="k">Seu carro</span><span class="v" id="settingsCar">—</span></li>
+          <li><span class="k">Cor do carro</span><span class="v" id="settingsCarColor">—</span></li>
+          <li><span class="k">Sua placa</span><span class="v" id="settingsPlate">—</span></li>
+          <li><span class="k">Sessão neste aparelho</span><span class="v" id="settingsSession">—</span></li>
+          <li><span class="k">Administrador</span><span class="v">Hengel Zembruski</span></li>
+          <li><span class="k">Segundo administrador</span><span class="v">Leonardo Fernandes (Prisma) — administrador</span></li>
+        </ul>
+        <div id="adminTools" class="hidden">
+          <p class="hint" style="margin-top:12px">Você entrou como administrador. Só administradores podem encerrar alertas dos colegas, remover motoristas e limpar os alertas do grupo. Pra dar os mesmos poderes ao Leonardo Fernandes, toque em <strong>“Promover a administrador”</strong> na ficha dele na lista de motoristas.</p>
+          <div class="stack">
+            <button type="button" class="btn btn-ghost" id="btnClearAllPanics" style="min-height:56px">Encerrar todos os alertas de pânico</button>
+          </div>
+        </div>
+        <div class="stack">
+          <button type="button" class="btn btn-ghost" id="btnLeave" style="min-height:56px">Sair do grupo e apagar meus dados deste aparelho</button>
+        </div>
+      </div>
+
+      <p class="credits">Criado por <strong>Hengel Zembruski</strong></p>
+    </main>
+
+    <!-- ======================= FICHA DO MOTORISTA ======================= -->
+    <div id="driverDetail" class="detail-overlay hidden" role="dialog" aria-modal="true" aria-label="Dados do motorista">
+      <div class="detail-sheet">
+        <div id="driverDetailContent"></div>
+      </div>
+    </div>
+
+    <!-- Popup rápido: motorista entrou / está online -->
+    <div class="join-popup" id="joinPopup" role="status"><span class="odot"></span><span id="joinPopupText"></span></div>
+
+    <!-- Popup de pânico em tela cheia (pisca + sirene) -->
+    <div id="panicOverlay" class="panic-overlay hidden" role="alertdialog" aria-modal="true" aria-label="Alerta de pânico">
+      <div class="panic-overlay-inner">
+        <div class="panic-overlay-title">🚨 PÂNICO</div>
+        <div class="panic-overlay-name" id="panicOverlayName">—</div>
+        <p class="panic-overlay-sub" id="panicOverlaySub">está pedindo ajuda agora!</p>
+        <div class="panic-overlay-actions">
+          <a class="btn panic-overlay-route hidden" id="panicOverlayRoute" href="#" target="_blank" rel="noopener">🧭 Rota até ele</a>
+          <button type="button" class="btn panic-overlay-close" id="panicOverlayClose">Estou indo — fechar aviso</button>
+          <button type="button" class="btn panic-overlay-clear hidden" id="panicOverlayClear">Encerrar alerta (admin)</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status"></div>
+
+    <script src="hatchmaps-loader.js"></script>
+<script src="maphelpers.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"></script>
+<script src="app.js"></script>
+
+  </body>
+</html>

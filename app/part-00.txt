@@ -127,6 +127,7 @@
       var SERVICES = [
         { id: "uber", label: "Uber", color: "#9aa7bd" },
         { id: "indrive", label: "inDrive", color: "#2fbf71" },
+        { id: "99pop", label: "99Pop", short: "99", color: "#ffcd00" },
         { id: "taxi", label: "Táxi", color: "#f5b301" },
         { id: "particular", label: "Particular", color: "#4da3ff" },
         { id: "radiotaxi", label: "Rádio táxi", color: "#ff9f43" },
@@ -1286,5 +1287,4 @@
                 groupInfo = gi;
                 var g0 = findGroup(enteredCode);
                 if (g0 && gi.name && g0.name !== gi.name) { g0.name = gi.name; saveGroups(); }
-                if (entered) { $("groupNameTitle").textContent = currentGroupName(); $("settingsGroupName").textContent = currentGroupName(); }
-          
+                if (entered) { $("groupNameTitle").textContent = currentGroupName(); $("settingsGroupName").textContent = current

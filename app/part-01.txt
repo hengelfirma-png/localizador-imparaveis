@@ -1,4 +1,37 @@
-(typeof p.lat !== "number" || typeof p.lng !== "number") return;
+rse(payload);
+              (adm.names || []).forEach(function (n) { promotedAdminNames.add(normName(n)); });
+            } catch (e) {}
+          }
+          updateAdminUI();
+          renderAll(false);
+          return;
+        }
+        if (topic === topicControl()) {
+          if (!payload) return;
+          try {
+            var ctl = JSON.parse(payload);
+            if (ctl.type === "kick" && ctl.id === myId && entered) {
+              toast("Você foi removido do grupo pelo administrador.");
+              leaveGroup();
+            }
+          } catch (e) {}
+          return;
+        }
+        var dmMatch = topic.match(/dm\/([^/]+)$/);
+        if (dmMatch) {
+          if (dmMatch[1] !== myId || !payload) return;
+          var dm; try { dm = JSON.parse(payload); } catch (e) { return; }
+          if (!dm || !dm.text || dm.fromId === myId) return;
+          handleIncomingDm(dm);
+          return;
+        }
+        var m = topic.match(/drivers\/([^/]+)\/(pos|panic|trail)$/);
+        if (!m) return;
+        var id = m[1], kind = m[2];
+        if (kind === "pos") {
+          if (!payload) { drivers.delete(id); knownPanicIds.delete(id); renderAll(true); return; }
+          var p; try { p = JSON.parse(payload); } catch (e) { return; }
+          if (typeof p.lat !== "number" || typeof p.lng !== "number") return;
           var isNewDriver = id !== myId && !drivers.has(id);
           var d = drivers.get(id) || { id: id };
           d.name = p.name || d.name || "Motorista";
@@ -37,7 +70,7 @@
           var tr; try { tr = JSON.parse(payload); } catch (e) { return; }
           if (tr && Array.isArray(tr.points)) {
             mergeTrail(id, tr.points);
-            if (id === myId) trailSyncPending = false;
+            if (id === myId) trailPubState(msgCode).syncPending = false;
             if (selectedDriverId === id) { refreshDetailStats(); maybeBuildMap(false); }
           }
         }
@@ -84,22 +117,96 @@
         }, { enableHighAccuracy: true, maximumAge: 4000, timeout: 20000 });
       }
 
+      /* Liga o compartilhamento em um grupo: continua a janela salva de hoje
+         (a aba pode ter sido descartada em segundo plano e a página
+         recarregou), reaproveitando o horário de término em vez de recomeçar
+         do zero. Só começa uma janela nova quando não há nada salvo ou a
+         anterior já venceu. */
+      function startSharingGroup(code) {
+        if (!findGroup(code) || isGroupPaused(code)) return;
+        var saved = readSavedShareFor(code);
+        var until = 0;
+        if (saved) until = saved.until;
+        else until = selectedDuration > 0 ? Date.now() + selectedDuration : 0;
+        shareUntilByGroup[code] = until;
+        saveShareStateFor(code);
+        delete expiredGroups[code];
+        restoreTrailHighWater(code);
+      }
       function startSharing() {
-        sharing = true;
-        /* Continua de onde parou: se já tinha um compartilhamento salvo
-           hoje (a aba foi descartada em segundo plano e a página
-           recarregou), reaproveita o horário de término em vez de
-           recomeçar do zero. Só começa uma janela nova quando não há
-           nada salvo ou a anterior já venceu. */
-        var saved = readSavedShare();
-        shareUntil = saved ? saved.until : (selectedDuration > 0 ? Date.now() + selectedDuration : 0);
-        saveShareState();
-        $("btnShareAgain").classList.add("hidden");
-        $("btnStop").classList.remove("hidden");
-        startGeoWatch(false);
-        requestWakeLock();
+        /* Liga o compartilhamento em todos os grupos que participo e que não
+           estão pausados — ao mesmo tempo. */
+        myGroups.forEach(function (g) { startSharingGroup(g.code); });
+        refreshSharingGlobals();
+        renderMyGroupsUI();
+      }
+      /* Liga/desliga a vigia do GPS e a tela acesa conforme haja algum grupo
+         compartilhando ou não. */
+      function refreshSharingGlobals() {
+        var any = anySharing();
+        if (any && !sharing) {
+          sharing = true;
+          startGeoWatch(false);
+          requestWakeLock();
+        } else if (!any && sharing) {
+          sharing = false;
+          if (geoWatchId !== null && navigator.geolocation) { navigator.geolocation.clearWatch(geoWatchId); geoWatchId = null; }
+          if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
+        }
+        updateShareButtons();
         updateShareStatus();
         setLocUI();
+      }
+      function updateShareButtons() {
+        $("btnShareAgain").classList.toggle("hidden", anySharing());
+        $("btnStop").classList.toggle("hidden", !anySharing());
+      }
+      /* Para de publicar posição e rota só neste grupo, sem mexer nos
+         outros. keepRecord=true (pausa ou fim da janela) mantém o horário
+         de término salvo, pra retomar continuar de onde parou. */
+      function haltGroupSharing(code, keepRecord) {
+        maybePublishTrailFor(code, true); /* guarda a rota final de hoje antes de sair do mapa do grupo */
+        if (keepRecord) saveShareStateFor(code);
+        else { clearShareStateFor(code); delete shareUntilByGroup[code]; }
+        saveMyTrailFor(code, true);
+        clearRetained(topicPosFor(code, myId));
+        clearRetained(topicPanicFor(code, myId));
+        if (code === enteredCode) {
+          var d = drivers.get(myId);
+          if (d) { d.panic = null; }
+          drivers.delete(myId);
+          panicArmed = false;
+          updatePanicBtn();
+        }
+        refreshSharingGlobals();
+        renderMyGroupsUI();
+        updateShareStatus();
+        renderAll(true);
+      }
+      /* ⏸ Pausar a localização de um grupo: para de publicar nele e limpa
+         a posição retida (os outros passam a vê-lo como offline). Os outros
+         grupos continuam marcando. */
+      function pauseGroup(code) {
+        var g = findGroup(code);
+        if (!g) return;
+        pausedGroups[code] = true;
+        savePausedGroups();
+        haltGroupSharing(code, true);
+        toast("Localização pausada no grupo " + g.name + ". Os outros grupos continuam marcando.");
+      }
+      /* ▶ Retomar a localização de um grupo: volta a publicar e a rota
+         continua de onde parou (sem zerar). */
+      function resumeGroup(code) {
+        var g = findGroup(code);
+        if (!g) return;
+        delete pausedGroups[code];
+        savePausedGroups();
+        startSharingGroup(code);
+        refreshSharingGlobals();
+        renderMyGroupsUI();
+        publishPos();
+        maybePublishTrail(false);
+        toast("Localização retomada no grupo " + g.name + " — a rota continua de onde parou.");
       }
 
       function upsertSelf() {
@@ -107,32 +214,34 @@
         var d = drivers.get(myId) || { id: myId };
         d.name = me.name; d.services = me.services; d.car = me.car; d.carColor = me.carColor; d.plate = me.plate;
         d.lat = myPos.lat; d.lng = myPos.lng; d.ts = myPos.ts;
-        d.until = shareUntil;
+        d.until = shareUntilByGroup[enteredCode] || 0;
         drivers.set(myId, d);
         addTrailPoint(myId, myPos.lat, myPos.lng, myPos.ts);
         renderAll(false);
       }
 
       function publishPos() {
+        /* Publica minha posição em TODOS os grupos que estou compartilhando
+           ao mesmo tempo — cada grupo com o seu horário de término. */
         if (!sharing || !myPos) return;
-        pub(topicPos(myId), JSON.stringify({
-          id: myId, name: me.name, services: me.services, car: me.car, carColor: me.carColor, plate: me.plate,
-          lat: myPos.lat, lng: myPos.lng, ts: Date.now(), until: shareUntil
-        }), true);
+        var groups = sharingGroups();
+        for (var i = 0; i < groups.length; i++) {
+          var code = groups[i];
+          pub(topicPosFor(code, myId), JSON.stringify({
+            id: myId, name: me.name, services: me.services, car: me.car, carColor: me.carColor, plate: me.plate,
+            lat: myPos.lat, lng: myPos.lng, ts: Date.now(), until: shareUntilByGroup[code] || 0
+          }), true);
+        }
       }
 
       function stopSharing(silent) {
-        if (!sharing && !silent) { /* still allow clearing */ }
-        maybePublishTrail(true); /* guarda a rota final de hoje antes de sair do mapa */
-        clearShareState();
-        saveMyTrail(true);
+        /* Encerra o compartilhamento em TODOS os grupos (botão Encerrar,
+           sair de tudo ou remoção). Pausar um grupo só é outra coisa:
+           use o botão ⏸ na lista "Meus grupos". */
+        myGroups.slice().forEach(function (g) { haltGroupSharing(g.code, false); });
         sharing = false;
         if (geoWatchId !== null && navigator.geolocation) { navigator.geolocation.clearWatch(geoWatchId); geoWatchId = null; }
         if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
-        clearRetained(topicPos(myId));
-        clearRetained(topicPanic(myId));
-        var d = drivers.get(myId);
-        if (d) { d.panic = null; }
         myPos = null;
         drivers.delete(myId);
         panicArmed = false;
@@ -142,7 +251,7 @@
         $("btnStop").classList.add("hidden");
         $("btnShareAgain").classList.remove("hidden");
         renderAll(true);
-        if (!silent) toast("Compartilhamento encerrado. Você saiu do mapa do grupo.");
+        if (!silent) toast("Compartilhamento encerrado. Você saiu do mapa dos grupos.");
       }
 
       function requestWakeLock() {
@@ -162,7 +271,7 @@
             de novo (o wake lock se perde ao minimizar). */
       var hiddenAt = 0;
       function resumeApp(restored) {
-        if (!entered) return;
+        if (!entered && !sharing) return;
         var awayMs = hiddenAt ? Date.now() - hiddenAt : 0;
         hiddenAt = 0;
         if (!client) { connectMqtt(); }
@@ -196,15 +305,22 @@
 
       function updateShareStatus() {
         var pulse = $("sharePulse"), txt = $("shareText");
-        if (sharing) {
+        var act = sharingGroups();
+        var viewingActive = act.indexOf(enteredCode) !== -1;
+        if (sharing && act.length && viewingActive) {
           pulse.classList.remove("off");
+          var until = shareUntilByGroup[enteredCode] || 0;
+          var grpTxt = act.length === 1 ? "neste grupo" : "em " + act.length + " grupos ao mesmo tempo";
           if (!myPos) {
             txt.innerHTML = "Procurando seu GPS…<br /><small>Permita a localização e aguarde alguns segundos.</small>";
-          } else if (shareUntil > 0) {
-            txt.innerHTML = "Você está compartilhando · termina às " + fmtClock(shareUntil) + "<br /><small>Restam " + fmtDur(shareUntil - Date.now()) + " · posição enviada a cada 5 segundos.</small>";
+          } else if (until > 0) {
+            txt.innerHTML = "Você está compartilhando " + grpTxt + " · termina às " + fmtClock(until) + "<br /><small>Restam " + fmtDur(until - Date.now()) + " · posição enviada a cada 5 segundos.</small>";
           } else {
-            txt.innerHTML = "Você está compartilhando · até você encerrar<br /><small>Posição enviada a cada 5 segundos pro grupo.</small>";
+            txt.innerHTML = "Você está compartilhando " + grpTxt + " · até você encerrar<br /><small>Posição enviada a cada 5 segundos pros grupos.</small>";
           }
+        } else if (sharing && act.length) {
+          pulse.classList.remove("off");
+          txt.innerHTML = "Você está compartilhando em " + act.length + (act.length === 1 ? " grupo" : " grupos") + ", mas não neste.<br /><small>Toque em “Retomar” na lista de grupos pra voltar a aparecer aqui.</small>";
         } else {
           pulse.classList.add("off");
           txt.innerHTML = "Você não está compartilhando agora.<br /><small>Você some do mapa até compartilhar de novo.</small>";
@@ -214,15 +330,22 @@
       /* publish loop + expiry + clocks */
       setInterval(function () { if (sharing) { publishPos(); maybePublishTrail(false); saveMyTrail(false); } }, 5000);
       setInterval(function () {
-        if (entered && sessionExpiresAt && Date.now() >= sessionExpiresAt) {
+        if ((entered || sharing) && sessionExpiresAt && Date.now() >= sessionExpiresAt) {
           leaveGroup();
           toast("Sua sessão de 7 dias acabou. Entre de novo pra continuar no grupo.");
           return;
         }
-        if (sharing && shareUntil > 0 && Date.now() >= shareUntil) {
-          stopSharing(true);
-          toast("Seu tempo de compartilhamento acabou. Você saiu do mapa.");
-          return;
+        if (sharing) {
+          /* A janela de cada grupo vence separada: quando acaba, só aquele
+             grupo para de marcar — os outros continuam. */
+          myGroups.slice().forEach(function (g) {
+            var u = shareUntilByGroup[g.code] || 0;
+            if (u > 0 && Date.now() >= u && !expiredGroups[g.code] && !isGroupPaused(g.code)) {
+              expiredGroups[g.code] = true;
+              haltGroupSharing(g.code, true);
+              toast("Seu tempo de compartilhamento no grupo " + groupDisplayName(g.code) + " acabou.");
+            }
+          });
         }
         if (entered) updateSessionUI();
         if (sharing) { updateShareStatus(); setLocUI(); }
@@ -304,17 +427,33 @@
       function dayKey(ts) { var d = new Date(ts); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
       /* Grava minha rota de hoje no aparelho (no máximo 1x a cada 10s, pra
          não pesar). Forçado ao minimizar/fechar e ao encerrar. */
+      /* Grava minha rota de hoje no aparelho, em todos os grupos que estou
+         compartilhando (cada grupo com sua chave). No máximo 1x a cada 10s,
+         pra não pesar. Forçado ao minimizar/fechar e ao pausar/encerrar. */
       function saveMyTrail(force) {
         if (!trailDirty && !force) return;
         var now = Date.now();
         if (!force && now < trailSaveAt) return;
         trailSaveAt = now + 10000;
         trailDirty = false;
+        var codes = sharingGroups();
+        if (!codes.length) return;
+        var arr = trailFor(myId);
+        codes.forEach(function (code) {
+          try {
+            if (!arr.length) { try { localStorage.removeItem(trailKeyFor(code)); } catch (e) {} return; }
+            var pts = arr.slice(-800).map(function (p) { return { lat: p.lat, lng: p.lng, ts: p.ts }; });
+            localStorage.setItem(trailKeyFor(code), JSON.stringify({ id: myId, day: dayKey(now), points: pts }));
+          } catch (e) {}
+        });
+      }
+      /* Gravação direta da rota de um grupo só (ao pausar/encerrar ele). */
+      function saveMyTrailFor(code, force) {
         try {
           var arr = trailFor(myId);
-          if (!arr.length) { try { localStorage.removeItem(trailKey()); } catch (e) {} return; }
+          if (!arr.length) { try { localStorage.removeItem(trailKeyFor(code)); } catch (e) {} return; }
           var pts = arr.slice(-800).map(function (p) { return { lat: p.lat, lng: p.lng, ts: p.ts }; });
-          localStorage.setItem(trailKey(), JSON.stringify({ id: myId, day: dayKey(now), points: pts }));
+          localStorage.setItem(trailKeyFor(code), JSON.stringify({ id: myId, day: dayKey(Date.now()), points: pts }));
         } catch (e) {}
       }
       /* Restaura minha rota de hoje do aparelho (só vale pro mesmo
@@ -327,27 +466,50 @@
           if (!s || s.id !== myId || !Array.isArray(s.points)) return;
           if (s.day !== dayKey(Date.now())) { try { localStorage.removeItem(trailKey()); } catch (e) {} return; }
           var pts = s.points.filter(function (p) { return p && typeof p.lat === "number" && typeof p.lng === "number" && typeof p.ts === "number" && sameDay(p.ts); });
-          if (pts.length) { trails.set(myId, pts); ownTrailHighWater = Math.max(ownTrailHighWater, pts.length); }
+          if (pts.length) { trails.set(myId, pts); trailPubState(enteredCode).highWater = Math.max(trailPubState(enteredCode).highWater, pts.length); }
         } catch (e) {}
       }
       /* Guarda até quando vai o compartilhamento atual, pra continuar de
          onde parou em vez de recomeçar do zero. */
-      function saveShareState() {
-        try { localStorage.setItem(shareKey(), JSON.stringify({ id: myId, until: shareUntil, durationMs: selectedDuration, day: dayKey(Date.now()) })); } catch (e) {}
+      function saveShareStateFor(code) {
+        try { localStorage.setItem(shareKeyFor(code), JSON.stringify({ id: myId, until: shareUntilByGroup[code] || 0, durationMs: selectedDuration, day: dayKey(Date.now()) })); } catch (e) {}
       }
-      function readSavedShare() {
+      function saveShareState() { saveShareStateFor(enteredCode); }
+      /* Lê o registro de compartilhamento de um grupo, sem filtrar se a
+         janela já venceu (pra tela mostrar "Tempo encerrado"). */
+      function readShareRecordFor(code) {
         try {
-          var raw = localStorage.getItem(shareKey());
+          var raw = localStorage.getItem(shareKeyFor(code));
           if (!raw) return null;
           var s = JSON.parse(raw);
           if (!s || s.id !== myId || typeof s.durationMs !== "number" || typeof s.until !== "number") return null;
           if (s.day !== dayKey(Date.now())) return null;
-          if (s.durationMs !== selectedDuration) return null;
-          if (s.until !== 0 && s.until <= Date.now()) return null;
           return s;
         } catch (e) { return null; }
       }
-      function clearShareState() { try { localStorage.removeItem(shareKey()); } catch (e) {} }
+      function readSavedShareFor(code) {
+        var s = readShareRecordFor(code);
+        if (!s) return null;
+        if (s.durationMs !== selectedDuration) return null;
+        if (s.until !== 0 && s.until <= Date.now()) return null;
+        return s;
+      }
+      function readSavedShare() { return readSavedShareFor(enteredCode); }
+      function clearShareStateFor(code) { try { localStorage.removeItem(shareKeyFor(code)); } catch (e) {} }
+      function clearShareState() { clearShareStateFor(enteredCode); }
+      /* Maior rota já vista de cada grupo (pra nunca publicar uma rota menor
+         que a guardada no servidor). Lido das chaves de todos os grupos. */
+      function restoreTrailHighWater(code) {
+        try {
+          var raw = localStorage.getItem(trailKeyFor(code));
+          if (!raw) return;
+          var s = JSON.parse(raw);
+          if (!s || s.id !== myId || !Array.isArray(s.points)) return;
+          if (s.day !== dayKey(Date.now())) return;
+          trailPubState(code).highWater = Math.max(trailPubState(code).highWater, s.points.length);
+        } catch (e) {}
+      }
+      function restoreAllTrailHighWaters() { myGroups.forEach(function (g) { restoreTrailHighWater(g.code); }); }
       function trailFor(id) { return trails.get(id) || []; }
       function fmtKm(km) { return km.toFixed(1).replace(".", ",") + " km"; }
       function trailStats(id) {
@@ -374,7 +536,7 @@
           if (ts < last.ts) return;
         }
         arr.push({ lat: lat, lng: lng, ts: ts });
-        if (id === myId) { ownTrailHighWater = Math.max(ownTrailHighWater, arr.length); trailDirty = true; }
+        if (id === myId) { myGroups.forEach(function (g) { var st = trailPubState(g.code); st.highWater = Math.max(st.highWater, arr.length); }); trailDirty = true; }
         if (arr.length > 1500) arr.splice(0, arr.length - 1500);
         if (selectedDriverId === id) refreshDetailStats();
       }
@@ -390,27 +552,32 @@
         merged.sort(function (a, b) { return a.ts - b.ts; });
         if (merged.length > 1500) merged = merged.slice(merged.length - 1500);
         trails.set(id, merged);
-        if (id === myId) { ownTrailHighWater = Math.max(ownTrailHighWater, merged.length); trailDirty = true; }
+        if (id === myId) { myGroups.forEach(function (g) { var st = trailPubState(g.code); st.highWater = Math.max(st.highWater, merged.length); }); trailDirty = true; }
       }
       function maybePublishTrail(force) {
+        if (!connected) return;
+        sharingGroups().forEach(function (code) { maybePublishTrailFor(code, force); });
+      }
+      function maybePublishTrailFor(code, force) {
         var arr = trailFor(myId);
         if (!arr.length || !connected) return;
-        if (arr.length && !sameDay(arr[0].ts)) ownTrailHighWater = 0; /* virou o dia: a maior rota de ontem não vale mais */
+        var st = trailPubState(code);
+        if (arr.length && !sameDay(arr[0].ts)) st.highWater = 0; /* virou o dia: a maior rota de ontem não vale mais */
         /* Nunca apagar a rota guardada no servidor publicando uma rota
            menor: ao voltar do segundo plano com a memória vazia, o
            primeiro ponto sozinho não pode apagar a rota do dia. */
-        if (arr.length < ownTrailHighWater) return;
+        if (arr.length < st.highWater) return;
         /* Depois de conectar, esperar a rota guardada no servidor chegar
            (ou 10 segundos) antes de publicar, pra não apagar a rota do
            dia com uma cópia menor. */
-        if (!force && trailSyncPending && mqttConnectedAt && (Date.now() - mqttConnectedAt < 10000)) return;
+        if (!force && st.syncPending && mqttConnectedAt && (Date.now() - mqttConnectedAt < 10000)) return;
         var now = Date.now();
-        if (!force && now - lastTrailPub < 25000 && arr.length - lastTrailPubCount < 15) return;
-        lastTrailPub = now; lastTrailPubCount = arr.length;
+        if (!force && now - st.lastPub < 25000 && arr.length - st.lastPubCount < 15) return;
+        st.lastPub = now; st.lastPubCount = arr.length;
         var pts = arr.map(function (p) {
           return { lat: Math.round(p.lat * 1e5) / 1e5, lng: Math.round(p.lng * 1e5) / 1e5, ts: p.ts };
         });
-        pub(topicTrail(myId), JSON.stringify({ id: myId, name: me.name, points: pts }), true);
+        pub(topicTrailFor(code, myId), JSON.stringify({ id: myId, name: me.name, points: pts }), true);
       }
       function trailSvg(id) {
         var arr = trailFor(id);
@@ -724,34 +891,26 @@
       });
 
       function leaveGroup() {
-        stopSharing(true);
+        /* Sair deste grupo: para de marcar só nele e apaga os dados dele
+           neste aparelho. Os outros grupos continuam marcando. */
         var leavingCode = enteredCode;
+        haltGroupSharing(leavingCode, false);
         removeGroup(leavingCode);
-        try { localStorage.removeItem(trailKey()); } catch (e) {}
-        try { localStorage.removeItem(shareKey()); } catch (e) {}
-        /* Ainda participo de outro grupo? Volta pra ele sem apagar a sessão.
+        delete pausedGroups[leavingCode]; savePausedGroups();
+        try { localStorage.removeItem(trailKeyFor(leavingCode)); } catch (e) {}
+        try { localStorage.removeItem(shareKeyFor(leavingCode)); } catch (e) {}
+        /* Ainda participo de outro grupo? Mostra ele (sem parar a marcação).
            Se era o último grupo, apaga tudo como antes. */
         if (myGroups.length) {
           var next = myGroups[0];
           entered = false;
-          try { if (client) client.end(true); } catch (e) {}
-          client = null; connected = false;
-          drivers.clear(); knownPanicIds.clear();
-          trails.clear(); dmThreads.clear(); dmUnread.clear();
-          selectedDriverId = null;
-          destroyDetailMap();
-          $("driverDetail").classList.add("hidden");
-          panicAlertId = null;
-          dismissedPanics.clear();
-          $("panicOverlay").classList.add("hidden");
-          stopSiren();
-          if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; }
           setGroupCode(next.code);
           saveSession();
-          enterGroup(me.name, me.car, me.carColor, me.plate, me.services.slice(), sessionExpiresAt || 0);
+          switchGroup(next.code);
           toast("Você saiu do grupo anterior e voltou para " + next.name + ".");
           return;
         }
+        stopSharing(true);
         clearSavedSession();
         try { localStorage.removeItem(GROUPS_KEY); } catch (e) {}
         entered = false;
@@ -759,7 +918,6 @@
         client = null; connected = false;
         drivers.clear(); knownPanicIds.clear();
         trails.clear(); dmThreads.clear(); dmUnread.clear();
-        try { localStorage.removeItem(trailKey()); } catch (e) {}
         selectedDriverId = null;
         destroyDetailMap();
         $("driverDetail").classList.add("hidden");
@@ -1003,6 +1161,8 @@
 
       /* Grupos salvos neste aparelho (pra trocar sem digitar o código). */
       loadGroups();
+      loadPausedGroups();
+      restoreAllTrailHighWaters();
       syncCreateCard();
 
       /* ================= Retorno automático (sessão de 7 dias) ================= */

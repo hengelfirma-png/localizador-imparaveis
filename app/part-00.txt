@@ -81,13 +81,42 @@
         return code;
       }
       function topicInfo() { return TOPIC_BASE + "info"; }
-      /* Ficha do grupo criado, guardada no servidor: é ela que prova que o
-         código existe quando outra pessoa digita o código pra entrar. */
-      function publishGroupInfo() {
-        if (!isCreatorOfCurrent()) return;
-        var g = findGroup(enteredCode);
-        if (!g) return;
-        pub(topicInfo(), JSON.stringify({ name: g.name, code: g.code, creator: myId, ts: Date.now() }), true);
+      /* Tópicos por código de grupo (pra publicar nos vários grupos ao mesmo
+         tempo sem trocar o grupo da tela): */
+      function topicBaseFor(code) { return "os-imparaveis/" + String(code || "").trim().toUpperCase() + "/"; }
+      function codeFromTopic(topic) { var m = String(topic || "").match(/^os-imparaveis\/([^/]+)\//); return m ? m[1] : ""; }
+      function topicInfoFor(code) { return topicBaseFor(code) + "info"; }
+      function topicPosFor(code, id) { return topicBaseFor(code) + "drivers/" + id + "/pos"; }
+      function topicPanicFor(code, id) { return topicBaseFor(code) + "drivers/" + id + "/panic"; }
+      function topicTrailFor(code, id) { return topicBaseFor(code) + "drivers/" + id + "/trail"; }
+      function topicDmFor(code, id) { return topicBaseFor(code) + "dm/" + id; }
+      function topicControlFor(code) { return topicBaseFor(code) + "control"; }
+      function topicAdminsFor(code) { return topicBaseFor(code) + "admins"; }
+      function groupTopics(code) {
+        var b = topicBaseFor(code);
+        return [b + "drivers/+/pos", b + "drivers/+/panic", b + "drivers/+/trail", b + "dm/" + myId, b + "control", b + "admins", b + "info"];
+      }
+      /* Ficha dos grupos criados, guardada no servidor: é ela que prova que
+         o código existe quando outra pessoa digita o código pra entrar. */
+      function publishGroupInfoFor(code) {
+        var g = findGroup(code);
+        if (!g || !g.mine) return;
+        pub(topicInfoFor(code), JSON.stringify({ name: g.name, code: g.code, creator: myId, ts: Date.now() }), true);
+      }
+      function publishAllGroupInfos() {
+        myGroups.forEach(function (g) { publishGroupInfoFor(g.code); });
+      }
+      function publishGroupInfo() { publishGroupInfoFor(enteredCode); }
+      /* Assina os tópicos de TODOS os grupos que participo, de uma vez:
+         a tela mostra só o grupo da vez, mas a conexão já recebe os outros. */
+      function subscribeAllGroups() {
+        if (!client || !connected) return;
+        var topics = [];
+        myGroups.forEach(function (g) {
+          groupTopics(g.code).forEach(function (t) { if (topics.indexOf(t) === -1) topics.push(t); });
+        });
+        if (!topics.length) return;
+        client.subscribe(topics, { qos: 1 }, function () { if (sharing) publishPos(); });
       }
       var sha256Hex = function a(b) { function c(a, b) { return a >>> b | a << 32 - b } for (var d, e, f = Math.pow, g = f(2, 32), h = "length", i = "", j = [], k = 8 * b[h], l = a.h = a.h || [], m = a.k = a.k || [], n = m[h], o = {}, p = 2; 64 > n; p++) if (!o[p]) { for (d = 0; 313 > d; d += p) o[d] = p; l[n] = f(p, .5) * g | 0, m[n++] = f(p, 1 / 3) * g | 0 } for (b += "\x80"; b[h] % 64 - 56;) b += "\x00"; for (d = 0; d < b[h]; d++) { if (e = b.charCodeAt(d), e >> 8) return; j[d >> 2] |= e << (3 - d) % 4 * 8 } for (j[j[h]] = k / g | 0, j[j[h]] = k, e = 0; e < j[h];) { var q = j.slice(e, e += 16), r = l; for (l = l.slice(0, 8), d = 0; 64 > d; d++) { var s = q[d - 15], t = q[d - 2], u = l[0], v = l[4], w = l[7] + (c(v, 6) ^ c(v, 11) ^ c(v, 25)) + (v & l[5] ^ ~v & l[6]) + m[d] + (q[d] = 16 > d ? q[d] : q[d - 16] + (c(s, 7) ^ c(s, 18) ^ s >>> 3) + q[d - 7] + (c(t, 17) ^ c(t, 19) ^ t >>> 10) | 0), x = (c(u, 2) ^ c(u, 13) ^ c(u, 22)) + (u & l[1] ^ u & l[2] ^ l[1] & l[2]); l = [w + x | 0].concat(l), l[4] = l[4] + w | 0 } for (d = 0; 8 > d; d++) l[d] = l[d] + r[d] | 0 } for (d = 0; 8 > d; d++) for (e = 3; e + 1; e--) { var y = l[d] >> 8 * e & 255; i += (16 > y ? 0 : "") + y.toString(16) } return i };
       var BROKERS = [
@@ -154,8 +183,42 @@
       /* ================= State ================= */
       var myId = "d" + Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
       var me = { name: "", services: [], car: "", carColor: "", plate: "", isAdmin: false };
-      var sharing = false;
-      var shareUntil = 0; // 0 = até encerrar
+      var sharing = false; /* vigia do GPS ligada (há pelo menos um grupo ativo) */
+      /* Compartilhamento simultâneo: cada grupo tem sua própria janela de
+         compartilhamento e pode ser pausado sem parar os outros. */
+      var PAUSED_KEY = "imparaveis_paused_v1";
+      var pausedGroups = {}; /* code -> true (pausado neste aparelho) */
+      var shareUntilByGroup = {}; /* code -> até quando vai (0 = até encerrar) */
+      var expiredGroups = {}; /* code -> true (janela encerrada, já avisado) */
+      var trailPubByGroup = {}; /* code -> {highWater, syncPending, lastPub, lastPubCount} */
+      function trailPubState(code) {
+        var st = trailPubByGroup[code];
+        if (!st) { st = { highWater: 0, syncPending: true, lastPub: 0, lastPubCount: 0 }; trailPubByGroup[code] = st; }
+        return st;
+      }
+      function loadPausedGroups() {
+        try { pausedGroups = JSON.parse(localStorage.getItem(PAUSED_KEY) || "{}") || {}; } catch (e) { pausedGroups = {}; }
+      }
+      function savePausedGroups() {
+        try { localStorage.setItem(PAUSED_KEY, JSON.stringify(pausedGroups)); } catch (e) {}
+      }
+      function isGroupPaused(code) { return !!pausedGroups[String(code || "").trim().toUpperCase()]; }
+      function groupDisplayName(code) {
+        if (isMainGroupCode(code)) return MAIN_GROUP_NAME;
+        var g = findGroup(code);
+        return g ? g.name : ("Grupo " + code);
+      }
+      function isGroupActive(code) {
+        if (!findGroup(code)) return false;
+        if (isGroupPaused(code)) return false;
+        var u = shareUntilByGroup[code] || 0;
+        if (u !== 0 && u <= Date.now()) return false;
+        return true;
+      }
+      function sharingGroups() {
+        return myGroups.map(function (g) { return g.code; }).filter(function (c) { return isGroupActive(c); });
+      }
+      function anySharing() { return sharingGroups().length > 0; }
       var myPos = null;   // {lat,lng,ts}
       var geoWatchId = null;
       var wakeLock = null;
@@ -186,7 +249,6 @@
       var dmThreads = new Map(); // outroId -> [{mine,text,ts,fromName}]
       var dmUnread = new Map(); // outroId -> qtd de mensagens não lidas
       var selectedDriverId = null; // motorista com a ficha aberta
-      var lastTrailPub = 0, lastTrailPubCount = 0;
       /* Persistência da rota e do tempo de compartilhamento neste aparelho:
          se o navegador descartar a aba em segundo plano, a página recarrega
          e tudo que vivia só na memória (rota do dia, horário de término)
@@ -195,8 +257,10 @@
          participa de dois grupos tem a rota de cada um separada. */
       var TRAIL_KEY_BASE = "imparaveis_trail_v1";
       var SHARE_KEY_BASE = "imparaveis_share_v1";
-      function trailKey() { return TRAIL_KEY_BASE + "_" + (enteredCode || "nogroup"); }
-      function shareKey() { return SHARE_KEY_BASE + "_" + (enteredCode || "nogroup"); }
+      function trailKeyFor(code) { return TRAIL_KEY_BASE + "_" + (code || "nogroup"); }
+      function shareKeyFor(code) { return SHARE_KEY_BASE + "_" + (code || "nogroup"); }
+      function trailKey() { return trailKeyFor(enteredCode); }
+      function shareKey() { return shareKeyFor(enteredCode); }
       /* Migração única: a versão anterior guardava tudo sem o código do
          grupo; ao entrar no grupo principal, traz o que estava salvo. */
       function migrateLegacyKeys() {
@@ -210,8 +274,10 @@
           }
         } catch (e) {}
       }
-      var trailSyncPending = true; /* esperando a rota guardada no servidor chegar, pra não apagar ela publicando uma rota menor */
-      var ownTrailHighWater = 0; /* maior nº de pontos da minha rota de hoje já visto */
+      /* Estado de publicação da rota POR GRUPO (trailPubState): esperando a
+         rota guardada no servidor chegar (syncPending) e maior nº de pontos
+         da minha rota de hoje já visto (highWater), pra nunca apagar a rota
+         guardada publicando uma rota menor. */
       var trailSaveAt = 0;
       var trailDirty = false;
       var knownPanicIds = new Set();
@@ -643,42 +709,12 @@
         });
         if (typeof s.durationMs === "number") { selectedDuration = s.durationMs; syncDurationChips(); }
       }
-      function enterGroup(name, car, carColor, plate, servicesArr, restoredExpiresAt) {
-        me.name = name;
-        me.car = car;
-        me.carColor = carColor;
-        me.plate = plate;
-        me.services = servicesArr.slice();
-        /* Troca de grupo: limpa tudo que era do grupo anterior (motoristas,
-           rotas, conversas, alertas e admins promovidos daquele grupo). */
-        drivers.clear(); trails.clear(); dmThreads.clear(); dmUnread.clear();
-        knownPanicIds.clear(); dismissedPanics.clear(); panicAlertId = null;
-        promotedAdminNames.clear(); groupInfo = null; selectedDriverId = null;
-        trailSyncPending = true; ownTrailHighWater = 0;
-        migrateLegacyKeys();
-        restoreMyTrail();
-        /* Isolamento total entre grupos: fecha a ficha aberta, o mapa e
-           qualquer alerta do grupo anterior antes de entrar no novo. */
-        destroyDetailMap();
-        $("driverDetail").classList.add("hidden");
-        $("panicOverlay").classList.add("hidden");
-        stopSiren();
-        if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; }
+      /* Cabeçalho da tela do grupo da vez (nome, carro, placa, admins e
+         botão de sair): usado ao entrar e ao trocar o grupo da tela. */
+      function refreshGroupHeaderUI() {
         me.isAdmin = isMainGroupCode(enteredCode)
-          ? isAdminName(name)
-          : (isCreatorOfCurrent() || promotedAdminNames.has(normName(name)));
-        entered = true;
-        enteredAt = Date.now();
-        ensureAudio();
-        if (restoredExpiresAt) {
-          sessionExpiresAt = restoredExpiresAt;
-          sessionPersisted = true;
-        } else {
-          sessionExpiresAt = Date.now() + SESSION_MS;
-          saveSession();
-        }
-        $("screen-gate").classList.add("hidden");
-        $("screen-main").classList.remove("hidden");
+          ? isAdminName(me.name)
+          : (isCreatorOfCurrent() || promotedAdminNames.has(normName(me.name)));
         $("meLine").textContent = meLineText();
         $("codeTextBtn").textContent = enteredCode || "••••••";
         $("groupNameTitle").textContent = currentGroupName();
@@ -701,6 +737,42 @@
         }
         if (me.isAdmin) $("adminTools").classList.remove("hidden");
         else $("adminTools").classList.add("hidden");
+      }
+      function enterGroup(name, car, carColor, plate, servicesArr, restoredExpiresAt) {
+        me.name = name;
+        me.car = car;
+        me.carColor = carColor;
+        me.plate = plate;
+        me.services = servicesArr.slice();
+        /* Troca de grupo: limpa tudo que era do grupo anterior (motoristas,
+           rotas, conversas, alertas e admins promovidos daquele grupo). */
+        drivers.clear(); trails.clear(); dmThreads.clear(); dmUnread.clear();
+        knownPanicIds.clear(); dismissedPanics.clear(); panicAlertId = null;
+        promotedAdminNames.clear(); groupInfo = null; selectedDriverId = null;
+        trailPubState(enteredCode).syncPending = true;
+        migrateLegacyKeys();
+        restoreMyTrail();
+        restoreAllTrailHighWaters();
+        /* Isolamento total entre grupos: fecha a ficha aberta, o mapa e
+           qualquer alerta do grupo anterior antes de entrar no novo. */
+        destroyDetailMap();
+        $("driverDetail").classList.add("hidden");
+        $("panicOverlay").classList.add("hidden");
+        stopSiren();
+        if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; }
+        entered = true;
+        enteredAt = Date.now();
+        ensureAudio();
+        if (restoredExpiresAt) {
+          sessionExpiresAt = restoredExpiresAt;
+          sessionPersisted = true;
+        } else {
+          sessionExpiresAt = Date.now() + SESSION_MS;
+          saveSession();
+        }
+        $("screen-gate").classList.add("hidden");
+        $("screen-main").classList.remove("hidden");
+        refreshGroupHeaderUI();
         renderMyGroupsUI();
         updateSessionUI();
         window.scrollTo(0, 0);
@@ -842,6 +914,8 @@
         if (!g) return;
         if (!window.confirm("Excluir o grupo “" + g.name + "” (" + g.code + ")? A família não vai mais conseguir entrar com esse código. Você pode criar outro depois.")) return;
         var wasCurrent = enteredCode === g.code;
+        haltGroupSharing(g.code, false); /* para de marcar neste grupo e limpa a posição retida */
+        delete pausedGroups[g.code]; savePausedGroups();
         if (wasCurrent && client && connected) clearRetained(topicInfo());
         removeGroup(g.code);
         $("createdCodeBox").classList.add("hidden");
@@ -863,14 +937,41 @@
       function switchGroup(code) {
         if (!findGroup(code) && !codeMatches(code)) return;
         if (enteredCode === code && entered) return;
-        if (entered) {
-          stopSharing(true);
-          try { if (client) client.end(true); } catch (e) {}
-          client = null; connected = false;
-        }
+        /* Troca só de visualização: o compartilhamento continua em todos
+           os grupos ao mesmo tempo — trocar a tela não para a marcação
+           de nenhum grupo. */
+        entered = true;
         setGroupCode(code);
-        saveSession(); /* a sessão passa a apontar pro grupo atual */
-        enterGroup(me.name, me.car, me.carColor, me.plate, me.services.slice(), sessionExpiresAt || 0);
+        saveSession(); /* a sessão passa a apontar pro grupo da tela */
+        /* Limpa só os dados da tela do grupo anterior (motoristas, rotas,
+           conversas, alertas e admins daquele grupo). */
+        drivers.clear(); trails.clear(); dmThreads.clear(); dmUnread.clear();
+        knownPanicIds.clear(); dismissedPanics.clear(); panicAlertId = null;
+        promotedAdminNames.clear(); groupInfo = null; selectedDriverId = null;
+        trailPubState(code).syncPending = true;
+        migrateLegacyKeys();
+        restoreMyTrail();
+        destroyDetailMap();
+        $("driverDetail").classList.add("hidden");
+        $("panicOverlay").classList.add("hidden");
+        stopSiren();
+        if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; }
+        refreshGroupHeaderUI();
+        renderMyGroupsUI();
+        updateSessionUI();
+        updateShareStatus();
+        if (!client) connectMqtt();
+        else subscribeAllGroups(); /* re-assina: as posições guardadas do grupo chegam de novo */
+        renderAll(true);
+        window.scrollTo(0, 0);
+      }
+      /* Estado do compartilhamento de um grupo, pra lista "Meus grupos". */
+      function groupShareState(code) {
+        if (isGroupPaused(code)) return { label: "Pausado", cls: "st-paused", action: "resume" };
+        if (isGroupActive(code)) return { label: "Compartilhando", cls: "st-on", action: "pause" };
+        var rec = readShareRecordFor(code);
+        if (rec && rec.until !== 0 && rec.until <= Date.now()) return { label: "Tempo encerrado", cls: "st-off", action: "share" };
+        return { label: "Parado", cls: "st-off", action: "share" };
       }
       function renderMyGroupsUI() {
         var list = $("myGroupsList");
@@ -883,16 +984,28 @@
         } else {
           myGroups.forEach(function (g) {
             var cur = g.code === enteredCode;
+            var st = groupShareState(g.code);
             html += '<div class="group-row"><div class="gname"><b>' + esc(g.name) + '</b><span>código ' + esc(g.code) +
               (g.mine ? ' · <span class="badge-mine">criado por você</span>' : '') +
-              (cur ? ' · <span class="badge-cur">atual</span>' : '') + '</span></div>';
+              (cur ? ' · <span class="badge-cur">atual</span>' : '') +
+              ' · <span class="gstate ' + st.cls + '">' + st.label + '</span></span></div>';
+            html += '<div class="group-actions">';
+            if (st.action === "pause") html += '<button type="button" class="btn btn-mini" data-pause="' + esc(g.code) + '">⏸ Pausar</button>';
+            else if (st.action === "resume") html += '<button type="button" class="btn btn-mini" data-resume="' + esc(g.code) + '">▶ Retomar</button>';
+            else html += '<button type="button" class="btn btn-mini" data-resume="' + esc(g.code) + '">📍 Compartilhar</button>';
             if (!cur) html += '<button type="button" class="btn btn-mini" data-switch="' + esc(g.code) + '">Trocar</button>';
-            html += '</div>';
+            html += '</div></div>';
           });
         }
         list.innerHTML = html;
         Array.prototype.forEach.call(list.querySelectorAll("[data-switch]"), function (b) {
           b.addEventListener("click", function () { switchGroup(b.getAttribute("data-switch")); });
+        });
+        Array.prototype.forEach.call(list.querySelectorAll("[data-pause]"), function (b) {
+          b.addEventListener("click", function () { pauseGroup(b.getAttribute("data-pause")); });
+        });
+        Array.prototype.forEach.call(list.querySelectorAll("[data-resume]"), function (b) {
+          b.addEventListener("click", function () { resumeGroup(b.getAttribute("data-resume")); });
         });
         var showCode = !!(mine && mine.code === enteredCode);
         $("createdCodeBox").classList.toggle("hidden", !showCode);
@@ -900,12 +1013,11 @@
       }
       /* Volta pra tela de entrada sem apagar a sessão, pra criar o grupo. */
       function goToGateKeepSession() {
+        /* Voltar pra tela de entrada pra criar o grupo NÃO para o
+           compartilhamento nem desconecta: criar o grupo da família não
+           pode apagar a marcação nos Imparáveis. */
         if (entered) {
-          stopSharing(true);
           entered = false;
-          try { if (client) client.end(true); } catch (e) {}
-          client = null; connected = false;
-          drivers.clear(); trails.clear(); dmThreads.clear(); dmUnread.clear();
           if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; }
           $("driverDetail").classList.add("hidden");
           $("panicOverlay").classList.add("hidden");
@@ -944,12 +1056,39 @@
       /* Procura um grupo criado pelo código digitado: conecta no servidor e
          espera a ficha do grupo (mensagem guardada). Se não chegar nada em
          8 segundos, o código não existe ou foi digitado errado. */
+      var probeClient = null; /* cliente só da procura: não mexe no principal */
       function probeGroup(code, cb, timeoutMs) {
         probing = true;
         probeCb = cb;
-        groupInfo = null;
-        setGroupCode(code);
-        connectMqtt();
+        var probeCode = String(code || "").trim().toUpperCase();
+        var base = topicBaseFor(probeCode);
+        try { if (probeClient) probeClient.end(true); } catch (e) {}
+        probeClient = null;
+        if (typeof mqtt === "undefined") { finishProbe(false); return; }
+        try {
+          probeClient = mqtt.connect(BROKERS[brokerIdx].url, {
+            clientId: "imparaveis-probe-" + myId + "-" + Math.random().toString(36).slice(2, 6),
+            reconnectPeriod: 0,
+            connectTimeout: 10000,
+            keepalive: 30
+          });
+        } catch (e) { finishProbe(false); return; }
+        probeClient.on("connect", function () {
+          try { probeClient.subscribe([base + "info"], { qos: 1 }); } catch (e) {}
+        });
+        probeClient.on("message", function (topic, payloadBuf) {
+          if (topic !== base + "info") return;
+          var payload = payloadBuf ? payloadBuf.toString() : "";
+          if (!payload) return;
+          try {
+            var gi = JSON.parse(payload);
+            if (gi && gi.code && String(gi.code).toUpperCase() === probeCode) {
+              groupInfo = gi;
+              finishProbe(true);
+            }
+          } catch (e) {}
+        });
+        probeClient.on("error", function () {});
         clearTimeout(probeTimer);
         probeTimer = setTimeout(function () { if (probing) finishProbe(false); }, timeoutMs || 8000);
       }
@@ -975,8 +1114,8 @@
         probing = false;
         clearTimeout(probeTimer);
         var cb = probeCb; probeCb = null;
-        try { if (client) client.end(true); } catch (e) {}
-        client = null; connected = false;
+        try { if (probeClient) probeClient.end(true); } catch (e) {}
+        probeClient = null;
         var info = ok ? groupInfo : null;
         if (cb) cb(ok, info);
       }
@@ -1006,16 +1145,12 @@
         client.on("connect", function () {
           connected = true; connectAttempts = 0;
           mqttConnectedAt = Date.now();
-          trailSyncPending = true; /* esperar a rota guardada chegar antes de publicar a minha */
+          /* esperar as rotas guardadas chegarem antes de publicar as minhas */
+          myGroups.forEach(function (g) { trailPubState(g.code).syncPending = true; });
           setConn("on", "Conectado · ao vivo");
-          if (probing) {
-            client.subscribe([topicInfo()], { qos: 1 });
-            return;
-          }
-          client.subscribe([TOPIC_BASE + "drivers/+/pos", TOPIC_BASE + "drivers/+/panic", TOPIC_BASE + "drivers/+/trail", topicDm(myId), topicControl(), TOPIC_BASE + "admins", topicInfo()], { qos: 1 }, function () {
-            publishGroupInfo();
-            if (sharing) publishPos();
-          });
+          subscribeAllGroups();
+          publishAllGroupInfos();
+          if (sharing) publishPos();
         });
         client.on("reconnect", function () { setConn("warn", "Reconectando…"); });
         client.on("offline", function () { connected = false; setConn("warn", "Sem sinal · tentando de novo"); });
@@ -1060,6 +1195,37 @@
 
       function onMessage(topic, payloadBuf) {
         var payload = payloadBuf ? payloadBuf.toString() : "";
+        var msgCode = codeFromTopic(topic);
+        /* Cada grupo só vê os seus: mensagens de outro grupo não entram
+           nesta tela — exceto a ordem de remoção, que vale pro grupo dela,
+           e a minha própria rota, que é o mesmo trajeto em todos os grupos. */
+        if (msgCode && msgCode !== enteredCode) {
+          if (topic === topicControlFor(msgCode) && payload) {
+            try {
+              var ctl0 = JSON.parse(payload);
+              if (ctl0.type === "kick" && ctl0.id === myId) {
+                var gk = findGroup(msgCode);
+                haltGroupSharing(msgCode, false);
+                removeGroup(msgCode);
+                delete pausedGroups[msgCode]; savePausedGroups();
+                renderMyGroupsUI();
+                toast("Você foi removido do grupo " + (gk ? gk.name : msgCode) + " pelo administrador.");
+                if (!myGroups.length) leaveGroup();
+              }
+            } catch (e) {}
+          }
+          var mTr = topic.match(/drivers\/([^/]+)\/trail$/);
+          if (mTr && mTr[1] === myId && payload) {
+            try {
+              var tr0 = JSON.parse(payload);
+              if (tr0 && Array.isArray(tr0.points)) {
+                mergeTrail(myId, tr0.points);
+                trailPubState(msgCode).syncPending = false;
+              }
+            } catch (e) {}
+          }
+          return;
+        }
         if (topic === topicInfo()) {
           if (payload) {
             try {
@@ -1072,45 +1238,10 @@
               }
             } catch (e) {}
           }
-          if (probing) finishProbe(true);
           return;
         }
         if (topic === TOPIC_BASE + "admins") {
           promotedAdminNames.clear();
           if (payload) {
             try {
-              var adm = JSON.parse(payload);
-              (adm.names || []).forEach(function (n) { promotedAdminNames.add(normName(n)); });
-            } catch (e) {}
-          }
-          updateAdminUI();
-          renderAll(false);
-          return;
-        }
-        if (topic === topicControl()) {
-          if (!payload) return;
-          try {
-            var ctl = JSON.parse(payload);
-            if (ctl.type === "kick" && ctl.id === myId && entered) {
-              stopSharing(true);
-              toast("Você foi removido do grupo pelo administrador.");
-              leaveGroup();
-            }
-          } catch (e) {}
-          return;
-        }
-        var dmMatch = topic.match(/dm\/([^/]+)$/);
-        if (dmMatch) {
-          if (dmMatch[1] !== myId || !payload) return;
-          var dm; try { dm = JSON.parse(payload); } catch (e) { return; }
-          if (!dm || !dm.text || dm.fromId === myId) return;
-          handleIncomingDm(dm);
-          return;
-        }
-        var m = topic.match(/drivers\/([^/]+)\/(pos|panic|trail)$/);
-        if (!m) return;
-        var id = m[1], kind = m[2];
-        if (kind === "pos") {
-          if (!payload) { drivers.delete(id); knownPanicIds.delete(id); renderAll(true); return; }
-          var p; try { p = JSON.parse(payload); } catch (e) { return; }
-          if 
+              var adm = JSON.pa

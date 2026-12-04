@@ -422,6 +422,12 @@
       .group-row .gname span { font-size: 13px; color: var(--muted); }
       .badge-cur { font-size: 12px; font-weight: 800; color: #2fbf71; }
       .badge-mine { font-size: 12px; font-weight: 800; color: var(--accent); }
+      .group-row { flex-wrap: wrap; }
+      .group-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+      .gstate { font-size: 12px; font-weight: 800; }
+      .gstate.st-on { color: #2fbf71; }
+      .gstate.st-paused { color: #f5b301; }
+      .gstate.st-off { color: var(--muted); }
     </style>
   </head>
   <body>
@@ -591,7 +597,7 @@
           <button type="button" class="btn btn-ghost" id="btnStop" style="min-height:56px">Encerrar compartilhamento</button>
           <button type="button" class="btn btn-ghost hidden" id="btnShareAgain" style="min-height:56px">Compartilhar de novo</button>
         </div>
-        <p class="hint">Toque num motorista <strong>no mapa ou na lista</strong> pra ver os dados dele, a <strong>rota que ele fez hoje</strong> e os <strong>km rodados</strong> — e mandar uma <strong>mensagem privada</strong> pra ele.</p>
+        <p class="hint">Toque num motorista <strong>no mapa ou na lista</strong> pra ver os dados dele, a <strong>rota que ele fez hoje</strong> e os <strong>km rodados</strong> — e mandar uma <strong>mensagem privada</strong> pra ele. Pra pausar a localização só num grupo, toque em <strong>⏸ Pausar</strong> na lista <strong>“Meus grupos”</strong> — os outros grupos continuam marcando.</p>
       </div>
 
       <div class="card" id="groupCard">

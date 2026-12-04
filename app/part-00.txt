@@ -793,7 +793,7 @@
         $("driverDetail").classList.add("hidden");
         $("panicOverlay").classList.add("hidden");
         stopSiren();
-        if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; }
+        if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; } destroyLeaflet(leafletMain); leafletMain = null;
         entered = true;
         enteredAt = Date.now();
         ensureAudio();
@@ -989,7 +989,7 @@
         $("driverDetail").classList.add("hidden");
         $("panicOverlay").classList.add("hidden");
         stopSiren();
-        if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; }
+        if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; } destroyLeaflet(leafletMain); leafletMain = null;
         refreshGroupHeaderUI();
         renderMyGroupsUI();
         updateSessionUI();
@@ -1052,7 +1052,7 @@
            pode apagar a marcação nos Imparáveis. */
         if (entered) {
           entered = false;
-          if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; }
+          if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; } destroyLeaflet(leafletMain); leafletMain = null;
           $("driverDetail").classList.add("hidden");
           $("panicOverlay").classList.add("hidden");
           stopSiren();
@@ -1287,4 +1287,66 @@
                 groupInfo = gi;
                 var g0 = findGroup(enteredCode);
                 if (g0 && gi.name && g0.name !== gi.name) { g0.name = gi.name; saveGroups(); }
-                if (entered) { $("groupNameTitle").textContent = currentGroupName(); $("settingsGroupName").textContent = current
+                if (entered) { $("groupNameTitle").textContent = currentGroupName(); $("settingsGroupName").textContent = currentGroupName(); }
+              }
+            } catch (e) {}
+          }
+          return;
+        }
+        if (topic === TOPIC_BASE + "admins") {
+          promotedAdminNames.clear();
+          if (payload) {
+            try {
+              var adm = JSON.parse(payload);
+              (adm.names || []).forEach(function (n) { promotedAdminNames.add(normName(n)); });
+            } catch (e) {}
+          }
+          updateAdminUI();
+          renderAll(false);
+          return;
+        }
+        if (topic === topicControl()) {
+          if (!payload) return;
+          try {
+            var ctl = JSON.parse(payload);
+            if (ctl.type === "kick" && ctl.id === myId && entered) {
+              toast("Você foi removido do grupo pelo administrador.");
+              leaveGroup();
+            }
+          } catch (e) {}
+          return;
+        }
+        var dmMatch = topic.match(/dm\/([^/]+)$/);
+        if (dmMatch) {
+          if (dmMatch[1] !== myId || !payload) return;
+          var dm; try { dm = JSON.parse(payload); } catch (e) { return; }
+          if (!dm || !dm.text || dm.fromId === myId) return;
+          handleIncomingDm(dm);
+          return;
+        }
+        var m = topic.match(/drivers\/([^/]+)\/(pos|panic|trail)$/);
+        if (!m) return;
+        var id = m[1], kind = m[2];
+        if (kind === "pos") {
+          if (!payload) { drivers.delete(id); knownPanicIds.delete(id); renderAll(true); return; }
+          var p; try { p = JSON.parse(payload); } catch (e) { return; }
+          if (typeof p.lat !== "number" || typeof p.lng !== "number") return;
+          var isNewDriver = id !== myId && !drivers.has(id);
+          var d = drivers.get(id) || { id: id };
+          d.name = p.name || d.name || "Motorista";
+          if (p.car) d.car = p.car;
+          if (p.carColor) d.carColor = p.carColor;
+          if (p.plate) d.plate = p.plate;
+          d.services = Array.isArray(p.services) ? p.services : (d.services || []);
+          d.lat = p.lat; d.lng = p.lng; d.ts = p.ts || Date.now();
+          d.until = p.until || 0;
+          drivers.set(id, d);
+          addTrailPoint(id, p.lat, p.lng, d.ts);
+          renderAll(false);
+          if (isNewDriver) maybeJoinPopup(d);
+        } else if (kind === "panic") {
+          var dr = drivers.get(id) || { id: id, name: "Motorista", services: [] };
+          if (!payload) {
+            dr.panic = null; drivers.set(id, dr);
+            if (knownPanicIds.has(id)) knownPanicIds.delete(id);
+            renderAll(tr

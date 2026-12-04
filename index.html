@@ -12,6 +12,7 @@
     <link rel="icon" href="data:," />
     <title>Localizador Grupo Os Imparáveis</title>
     <link rel="stylesheet" href="maplibre.css" />
+    <link rel="stylesheet" href="leaflet.css" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
@@ -136,6 +137,16 @@
         color: var(--muted); font-weight: 600; font-size: 15px; line-height: 1.5;
       }
       .map-note { padding: 12px 16px; font-size: 14px; color: var(--muted); line-height: 1.45; }
+      /* Mapa alternativo sem WebGL (Leaflet): mesmo container, tiles do OpenStreetMap */
+      #map .leaflet-container, #detailTrailMap .leaflet-container { width: 100%; height: 100%; background: #0d1526; font-family: inherit; z-index: 0; }
+      .leaflet-div-icon { background: transparent; border: none; }
+      .leaflet-pin-icon { background: transparent; border: none; display: flex; align-items: center; justify-content: center; }
+      .leaflet-pin-icon .pin-wrap { height: 100%; justify-content: flex-end; }
+      .leaflet-dot-icon { background: transparent; border: none; display: flex; align-items: center; justify-content: center; }
+      .leaflet-container .leaflet-control-attribution { background: rgba(8,12,24,.85); color: #a9b4c9; font-size: 10px; padding: 1px 6px; }
+      .leaflet-container .leaflet-control-attribution a { color: #cdd7ea; }
+      .leaflet-bar a { background: #1a2133; color: #f4f7fd; border-bottom: 1px solid #2e3d5c; }
+      .leaflet-bar a:hover { background: #222c44; color: #fff; }
 
       .pin {
         width: 38px; height: 38px; border-radius: 50% 50% 50% 6px; transform: rotate(-45deg);
@@ -673,6 +684,7 @@
 
     <div class="toast" id="toast" role="status"></div>
 
+    <script src="leaflet-loader.js"></script>
     <script src="hatchmaps-loader.js"></script>
 <script src="maphelpers.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"></script>

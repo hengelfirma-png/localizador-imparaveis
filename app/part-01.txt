@@ -1,66 +1,4 @@
-GroupName(); }
-              }
-            } catch (e) {}
-          }
-          return;
-        }
-        if (topic === TOPIC_BASE + "admins") {
-          promotedAdminNames.clear();
-          if (payload) {
-            try {
-              var adm = JSON.parse(payload);
-              (adm.names || []).forEach(function (n) { promotedAdminNames.add(normName(n)); });
-            } catch (e) {}
-          }
-          updateAdminUI();
-          renderAll(false);
-          return;
-        }
-        if (topic === topicControl()) {
-          if (!payload) return;
-          try {
-            var ctl = JSON.parse(payload);
-            if (ctl.type === "kick" && ctl.id === myId && entered) {
-              toast("Você foi removido do grupo pelo administrador.");
-              leaveGroup();
-            }
-          } catch (e) {}
-          return;
-        }
-        var dmMatch = topic.match(/dm\/([^/]+)$/);
-        if (dmMatch) {
-          if (dmMatch[1] !== myId || !payload) return;
-          var dm; try { dm = JSON.parse(payload); } catch (e) { return; }
-          if (!dm || !dm.text || dm.fromId === myId) return;
-          handleIncomingDm(dm);
-          return;
-        }
-        var m = topic.match(/drivers\/([^/]+)\/(pos|panic|trail)$/);
-        if (!m) return;
-        var id = m[1], kind = m[2];
-        if (kind === "pos") {
-          if (!payload) { drivers.delete(id); knownPanicIds.delete(id); renderAll(true); return; }
-          var p; try { p = JSON.parse(payload); } catch (e) { return; }
-          if (typeof p.lat !== "number" || typeof p.lng !== "number") return;
-          var isNewDriver = id !== myId && !drivers.has(id);
-          var d = drivers.get(id) || { id: id };
-          d.name = p.name || d.name || "Motorista";
-          if (p.car) d.car = p.car;
-          if (p.carColor) d.carColor = p.carColor;
-          if (p.plate) d.plate = p.plate;
-          d.services = Array.isArray(p.services) ? p.services : (d.services || []);
-          d.lat = p.lat; d.lng = p.lng; d.ts = p.ts || Date.now();
-          d.until = p.until || 0;
-          drivers.set(id, d);
-          addTrailPoint(id, p.lat, p.lng, d.ts);
-          renderAll(false);
-          if (isNewDriver) maybeJoinPopup(d);
-        } else if (kind === "panic") {
-          var dr = drivers.get(id) || { id: id, name: "Motorista", services: [] };
-          if (!payload) {
-            dr.panic = null; drivers.set(id, dr);
-            if (knownPanicIds.has(id)) knownPanicIds.delete(id);
-            renderAll(true); return;
+ue); return;
           }
           var pk; try { pk = JSON.parse(payload); } catch (e) { return; }
           var isNew = !dr.panic;
@@ -676,7 +614,7 @@ GroupName(); }
         return url;
       }
       function destroyDetailMap() {
-        if (detailMapHandle) { try { detailMapHandle.destroy(); } catch (e) {} detailMapHandle = null; }
+        if (detailMapHandle) { try { detailMapHandle.destroy(); } catch (e) {} detailMapHandle = null; } destroyLeaflet(leafletDetail); leafletDetail = null;
         detailMapSig = ""; detailMapLastBuild = 0;
       }
       function onDetailMapUnavailable() {
@@ -699,11 +637,16 @@ GroupName(); }
         if (!force && sig === detailMapSig) return;
         if (!force && detailMapHandle && now - detailMapLastBuild < 12000) return;
         detailMapSig = sig; detailMapLastBuild = now;
-        if (detailMapHandle) { try { detailMapHandle.destroy(); } catch (e) {} detailMapHandle = null; }
+        if (detailMapHandle) { try { detailMapHandle.destroy(); } catch (e) {} detailMapHandle = null; } destroyLeaflet(leafletDetail); leafletDetail = null;
         el.classList.remove("hidden");
         var fb = $("detailTrailFallback");
         if (fb) { fb.classList.add("hidden"); fb.innerHTML = ""; }
-        if (!window.MapHelpers || !MapHelpers.mountMap) { onDetailMapUnavailable(); return; }
+        var markerFn = function (place) {
+          if (place._kind === "start") return '<span class="trail-pin trail-pin--start">Início</span>';
+          if (place._kind === "end") return '<span class="trail-pin trail-pin--end">Agora</span>';
+          return '<span class="trail-dot"></span>';
+        };
+        if (!window.MapHelpers || !MapHelpers.mountMap) { if (!tryLeafletDetail(arr, places, markerFn)) onDetailMapUnavailable(); return; }
         var first = arr[0], last = arr[arr.length - 1];
         var places = [{ label: "Início", lat: first.lat, lng: first.lng, _kind: "start" }];
         if (distKm(first, last) > 0.02) places.push({ label: d.name, lat: last.lat, lng: last.lng, _kind: "end" });
@@ -721,7 +664,7 @@ GroupName(); }
           var jaTem = places.some(function (pl) { return pl.lat === p.lat && pl.lng === p.lng; });
           if (!jaTem) places.push({ label: d.name, lat: p.lat, lng: p.lng, _kind: "dot" });
         });
-        detailMapHandle = MapHelpers.mountMap(el, {
+        try { detailMapHandle = MapHelpers.mountMap(el, {
           places: places,
           baseStyle: "dark",
           overlays: [{
@@ -739,13 +682,9 @@ GroupName(); }
               { id: "trail-detail-line", type: "line", source: "trail-detail", paint: { "line-color": "#f5b301", "line-width": 4.5, "line-opacity": 1 } }
             ]
           }],
-          marker: function (place) {
-            if (place._kind === "start") return '<span class="trail-pin trail-pin--start">Início</span>';
-            if (place._kind === "end") return '<span class="trail-pin trail-pin--end">Agora</span>';
-            return '<span class="trail-dot"></span>';
-          }
-        }, onDetailMapUnavailable);
-        if (!detailMapHandle) onDetailMapUnavailable();
+          marker: markerFn
+        }, function () { if (!tryLeafletDetail(arr, places, markerFn)) onDetailMapUnavailable(); }); } catch (e) { detailMapHandle = null; }
+        if (!detailMapHandle && !leafletDetail && !tryLeafletDetail(arr, places, markerFn)) onDetailMapUnavailable();
       }
 
       /* ================= Mensagens privadas ================= */
@@ -958,7 +897,7 @@ GroupName(); }
         dismissedPanics.clear();
         $("panicOverlay").classList.add("hidden");
         stopSiren();
-        if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; }
+        if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; } destroyLeaflet(leafletMain); leafletMain = null;
         $("screen-main").classList.add("hidden");
         $("screen-gate").classList.remove("hidden");
         window.scrollTo(0, 0);
@@ -1110,11 +1049,87 @@ GroupName(); }
       }
 
       /* ================= Map ================= */
+      /* ================= Mapa alternativo sem WebGL (Leaflet + OpenStreetMap) =================
+         O mapa principal usa MapLibre/WebGL. Em aparelhos sem WebGL (PC antigo,
+         Linux sem driver de video), o MapHelpers avisa que nao da pra montar o
+         mapa — ai entra o Leaflet, que e so imagem (tiles) e nao precisa de
+         WebGL. A biblioteca vem embutida no pacote (leaflet/part-*.txt), nao
+         depende de CDN. Os pins usam o mesmo HTML do mapa principal. */
+      var leafletMain = null;    /* mapa Leaflet da tela principal, quando o MapLibre falha */
+      var leafletDetail = null;  /* mapa Leaflet da ficha, quando o MapLibre falha */
+      function leafletReady() { return typeof window.L !== "undefined" && window.L && !!window.L.map; }
+      function destroyLeaflet(h) { if (!h) return; try { h.remove(); } catch (e) {} }
+      function leafletPinIcon(html) {
+        return window.L.divIcon({ className: "leaflet-pin-icon", html: html, iconSize: [90, 70], iconAnchor: [45, 70] });
+      }
+      function mountLeafletMap(container, entries, trailLatLng) {
+        if (!leafletReady()) return null;
+        var map = null;
+        try {
+          map = window.L.map(container, { zoomControl: true });
+          window.L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            maxZoom: 19,
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+          }).addTo(map);
+          var bounds = [];
+          if (trailLatLng && trailLatLng.length >= 2) {
+            window.L.polyline(trailLatLng, { color: "#14213d", weight: 8, opacity: 0.9 }).addTo(map);
+            window.L.polyline(trailLatLng, { color: "#f5b301", weight: 4.5, opacity: 1 }).addTo(map);
+            trailLatLng.forEach(function (p) { bounds.push(p); });
+          }
+          entries.forEach(function (en, i) {
+            var mk = window.L.marker([en.lat, en.lng], { icon: en.icon || leafletPinIcon(en.html) }).addTo(map);
+            if (en.onClick) mk.on("click", function () { en.onClick(i); });
+            bounds.push([en.lat, en.lng]);
+          });
+          if (bounds.length) map.fitBounds(window.L.latLngBounds(bounds), { padding: [28, 28] });
+          else map.setView([-30.03, -51.23], 12);
+          setTimeout(function () { try { map.invalidateSize(); } catch (e) {} }, 80);
+        } catch (e) {
+          if (map) { try { map.remove(); } catch (e2) {} }
+          return null;
+        }
+        return map;
+      }
+      function tryLeafletMain(places, overlays, markerFn, selectFn) {
+        destroyLeaflet(leafletMain); leafletMain = null;
+        var trail = null;
+        if (overlays && overlays.length && overlays[0] && overlays[0].data && overlays[0].data.geometry && overlays[0].data.geometry.coordinates) {
+          trail = overlays[0].data.geometry.coordinates.map(function (c) { return [c[1], c[0]]; });
+        }
+        var entries = places.map(function (pl) {
+          return { lat: pl.lat, lng: pl.lng, html: markerFn(pl), onClick: function (i) { selectFn(i); } };
+        });
+        $("map").classList.remove("hidden");
+        $("mapPlaceholder").classList.add("hidden");
+        $("mapFallbackNote").classList.add("hidden");
+        leafletMain = mountLeafletMap($("map"), entries, trail);
+        if (!leafletMain) return false;
+        mapFailed = false;
+        return true;
+      }
+      function tryLeafletDetail(arr, places, markerFn) {
+        destroyLeaflet(leafletDetail); leafletDetail = null;
+        var el = $("detailTrailMap");
+        if (!el) return false;
+        el.classList.remove("hidden");
+        var fb = $("detailTrailFallback");
+        if (fb) { fb.classList.add("hidden"); fb.innerHTML = ""; }
+        var entries = places.map(function (pl) {
+          var icon = (pl._kind === "start" || pl._kind === "end")
+            ? window.L.divIcon({ className: "leaflet-pin-icon", html: markerFn(pl), iconSize: [90, 30], iconAnchor: [45, 15] })
+            : window.L.divIcon({ className: "leaflet-dot-icon", html: markerFn(pl), iconSize: [12, 12], iconAnchor: [6, 6] });
+          return { lat: pl.lat, lng: pl.lng, icon: icon };
+        });
+        leafletDetail = mountLeafletMap(el, entries, arr.map(function (p) { return [p.lat, p.lng]; }));
+        return !!leafletDetail;
+      }
+
       function maybeBuildMap(force) {
         if (mapFailed) { $("map").classList.add("hidden"); $("mapPlaceholder").classList.add("hidden"); $("mapFallbackNote").classList.remove("hidden"); return; }
         var arr = sortedDrivers().filter(function (d) { return typeof d.lat === "number" && typeof d.lng === "number"; });
         if (!arr.length) {
-          if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; }
+          if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; } destroyLeaflet(leafletMain); leafletMain = null;
           $("map").classList.add("hidden");
           $("mapPlaceholder").classList.remove("hidden");
           return;
@@ -1167,38 +1182,43 @@ GroupName(); }
           }];
         }
         if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; }
-        if (!window.MapHelpers || !MapHelpers.mountMap) { onMapUnavailable(); return; }
-        mapHandle = MapHelpers.mountMap($("map"), {
-          places: places,
-          baseStyle: "dark",
-          overlays: overlays,
-          marker: function (place) {
-            if (place._checkin) {
-              return '<div class="pin-wrap">' +
-                '<span class="pin-name"><span class="odot"></span>' + esc(place._first) + " · check-in</span>" +
-                '<div class="pin pin--checkin"><span>' + esc(initials(place._name)) + "</span></div></div>";
-            }
-            var cls = "pin" + (place._panic ? " pin--panic" : "") + (place._me ? " pin--me" : "");
-            return '<div class="pin-wrap' + (place._panic ? " pin-wrap--panic" : "") + '">' +
-              '<span class="pin-name"><span class="odot"></span>' + esc(place._first) + "</span>" +
-              '<div class="' + cls + '"><span>' + esc(initials(place._name)) + "</span></div></div>";
-          },
-          onSelectPlace: function (index) {
-            var cards = document.querySelectorAll(".driver-card");
-            cards.forEach(function (c) { c.classList.remove("map-selected"); });
-            if (index === null || index === undefined) return;
-            var d = arr[index];
-            if (!d) {
-              var pl = places[index];
-              if (pl && pl._driverId) openDriverDetail(pl._driverId);
-              return;
-            }
-            var card = document.querySelector('[data-driver-id="' + d.id + '"]');
-            if (card) card.classList.add("map-selected");
-            openDriverDetail(d.id);
+        destroyLeaflet(leafletMain); leafletMain = null;
+        var markerFn = function (place) {
+          if (place._checkin) {
+            return '<div class="pin-wrap">' +
+              '<span class="pin-name"><span class="odot"></span>' + esc(place._first) + " · check-in</span>" +
+              '<div class="pin pin--checkin"><span>' + esc(initials(place._name)) + "</span></div></div>";
           }
-        }, onMapUnavailable);
-        if (!mapHandle) onMapUnavailable();
+          var cls = "pin" + (place._panic ? " pin--panic" : "") + (place._me ? " pin--me" : "");
+          return '<div class="pin-wrap' + (place._panic ? " pin-wrap--panic" : "") + '">' +
+            '<span class="pin-name"><span class="odot"></span>' + esc(place._first) + "</span>" +
+            '<div class="' + cls + '"><span>' + esc(initials(place._name)) + "</span></div></div>";
+        };
+        var selectFn = function (index) {
+          var cards = document.querySelectorAll(".driver-card");
+          cards.forEach(function (c) { c.classList.remove("map-selected"); });
+          if (index === null || index === undefined) return;
+          var d = arr[index];
+          if (!d) {
+            var pl = places[index];
+            if (pl && pl._driverId) openDriverDetail(pl._driverId);
+            return;
+          }
+          var card = document.querySelector('[data-driver-id="' + d.id + '"]');
+          if (card) card.classList.add("map-selected");
+          openDriverDetail(d.id);
+        };
+        if (!window.MapHelpers || !MapHelpers.mountMap) { if (!tryLeafletMain(places, overlays, markerFn, selectFn)) onMapUnavailable(); return; }
+        try {
+          mapHandle = MapHelpers.mountMap($("map"), {
+            places: places,
+            baseStyle: "dark",
+            overlays: overlays,
+            marker: markerFn,
+            onSelectPlace: selectFn
+          }, function () { if (!tryLeafletMain(places, overlays, markerFn, selectFn)) onMapUnavailable(); });
+        } catch (e) { mapHandle = null; }
+        if (!mapHandle && !leafletMain && !tryLeafletMain(places, overlays, markerFn, selectFn)) onMapUnavailable();
       }
 
       function onMapUnavailable() {

@@ -1,0 +1,1098 @@
+
+    (function () {
+      "use strict";
+
+      /* ================= Config ================= */
+      /* O código do grupo NÃO vai escrito nesta página: guardamos só o
+         hash SHA-256 dele. O código que o motorista digita é conferido
+         pelo hash e é ele que monta os tópicos do grupo — quem abre o
+         link sem ser do grupo não descobre o código lendo a página. */
+      var CODE_HASH = "3786330db8fc31380ff91b53bd2a1836540198a9eb7d81b779e4cea5b781bd56";
+      var enteredCode = ""; /* código digitado/restaurado neste aparelho */
+      var TOPIC_BASE = ""; /* montado a partir do código digitado, ao entrar */
+      function setGroupCode(code) {
+        enteredCode = String(code || "").trim().toUpperCase();
+        TOPIC_BASE = "os-imparaveis/" + enteredCode + "/";
+      }
+      function codeMatches(code) {
+        var c = String(code || "").trim().toUpperCase();
+        return !!c && sha256Hex(c) === CODE_HASH;
+      }
+
+      /* ================= Vários grupos =================
+         Além do grupo Os Imparáveis (código guardado só por hash, nunca
+         escrito na página), cada aparelho pode criar MAIS UM grupo (ex.:
+         família). O grupo criado tem um código curto gerado na hora; quem
+         cria é o administrador dele. Os grupos que a pessoa participa
+         ficam salvos no aparelho e ela troca de grupo sem digitar o
+         código de novo. */
+      var MAIN_GROUP_NAME = "Os Imparáveis";
+      var GROUPS_KEY = "imparaveis_groups_v1";
+      var CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; /* sem 0/O/1/I pra não confundir */
+      var myGroups = []; /* [{code, name, mine, creatorId}] */
+      var groupInfo = null; /* {name, code, creator, ts} do grupo atual, vindo do servidor */
+      var probing = false; /* procurando um grupo criado pelo código digitado */
+      var probeTimer = null;
+      var probeCb = null;
+      function loadGroups() {
+        try {
+          var raw = localStorage.getItem(GROUPS_KEY);
+          if (!raw) { myGroups = []; return; }
+          var g = JSON.parse(raw);
+          myGroups = Array.isArray(g) ? g.filter(function (x) { return x && typeof x.code === "string" && typeof x.name === "string"; }) : [];
+        } catch (e) { myGroups = []; }
+      }
+      function saveGroups() {
+        try { localStorage.setItem(GROUPS_KEY, JSON.stringify(myGroups)); } catch (e) {}
+      }
+      function findGroup(code) {
+        var c = String(code || "").trim().toUpperCase();
+        for (var i = 0; i < myGroups.length; i++) if (myGroups[i].code === c) return myGroups[i];
+        return null;
+      }
+      function addGroup(g) {
+        if (!findGroup(g.code)) myGroups.push(g);
+        saveGroups();
+      }
+      function removeGroup(code) {
+        var c = String(code || "").trim().toUpperCase();
+        myGroups = myGroups.filter(function (g) { return g.code !== c; });
+        saveGroups();
+      }
+      function createdGroup() {
+        for (var i = 0; i < myGroups.length; i++) if (myGroups[i].mine) return myGroups[i];
+        return null;
+      }
+      function isMainGroupCode(code) { return codeMatches(code); }
+      function currentGroupName() {
+        if (isMainGroupCode(enteredCode)) return MAIN_GROUP_NAME;
+        var g = findGroup(enteredCode);
+        if (g) return g.name;
+        if (groupInfo && groupInfo.name) return groupInfo.name;
+        return "Grupo " + enteredCode;
+      }
+      function isCreatorOfCurrent() { var g = findGroup(enteredCode); return !!(g && g.mine); }
+      function genGroupCode() {
+        var code = "";
+        do {
+          code = "";
+          for (var i = 0; i < 6; i++) code += CODE_CHARS.charAt(Math.floor(Math.random() * CODE_CHARS.length));
+        } while (codeMatches(code) || findGroup(code));
+        return code;
+      }
+      function topicInfo() { return TOPIC_BASE + "info"; }
+      /* Ficha do grupo criado, guardada no servidor: é ela que prova que o
+         código existe quando outra pessoa digita o código pra entrar. */
+      function publishGroupInfo() {
+        if (!isCreatorOfCurrent()) return;
+        var g = findGroup(enteredCode);
+        if (!g) return;
+        pub(topicInfo(), JSON.stringify({ name: g.name, code: g.code, creator: myId, ts: Date.now() }), true);
+      }
+      var sha256Hex = function a(b) { function c(a, b) { return a >>> b | a << 32 - b } for (var d, e, f = Math.pow, g = f(2, 32), h = "length", i = "", j = [], k = 8 * b[h], l = a.h = a.h || [], m = a.k = a.k || [], n = m[h], o = {}, p = 2; 64 > n; p++) if (!o[p]) { for (d = 0; 313 > d; d += p) o[d] = p; l[n] = f(p, .5) * g | 0, m[n++] = f(p, 1 / 3) * g | 0 } for (b += "\x80"; b[h] % 64 - 56;) b += "\x00"; for (d = 0; d < b[h]; d++) { if (e = b.charCodeAt(d), e >> 8) return; j[d >> 2] |= e << (3 - d) % 4 * 8 } for (j[j[h]] = k / g | 0, j[j[h]] = k, e = 0; e < j[h];) { var q = j.slice(e, e += 16), r = l; for (l = l.slice(0, 8), d = 0; 64 > d; d++) { var s = q[d - 15], t = q[d - 2], u = l[0], v = l[4], w = l[7] + (c(v, 6) ^ c(v, 11) ^ c(v, 25)) + (v & l[5] ^ ~v & l[6]) + m[d] + (q[d] = 16 > d ? q[d] : q[d - 16] + (c(s, 7) ^ c(s, 18) ^ s >>> 3) + q[d - 7] + (c(t, 17) ^ c(t, 19) ^ t >>> 10) | 0), x = (c(u, 2) ^ c(u, 13) ^ c(u, 22)) + (u & l[1] ^ u & l[2] ^ l[1] & l[2]); l = [w + x | 0].concat(l), l[4] = l[4] + w | 0 } for (d = 0; 8 > d; d++) l[d] = l[d] + r[d] | 0 } for (d = 0; 8 > d; d++) for (e = 3; e + 1; e--) { var y = l[d] >> 8 * e & 255; i += (16 > y ? 0 : "") + y.toString(16) } return i };
+      var BROKERS = [
+        { url: "wss://test.mosquitto.org:8081/mqtt", label: "servidor principal" },
+        { url: "wss://broker.emqx.io:8084/mqtt", label: "servidor reserva" }
+      ];
+      var SERVICES = [
+        { id: "uber", label: "Uber", color: "#9aa7bd" },
+        { id: "indrive", label: "inDrive", color: "#2fbf71" },
+        { id: "taxi", label: "Táxi", color: "#f5b301" },
+        { id: "particular", label: "Particular", color: "#4da3ff" },
+        { id: "radiotaxi", label: "Rádio táxi", color: "#ff9f43" },
+        { id: "ifood", label: "iFood", color: "#ff5a52" },
+        { id: "lalamove", label: "Lalamove", color: "#ff7a1a" },
+        { id: "outro", label: "Outro", color: "#c792ea" }
+      ];
+      var DURATIONS = [
+        { label: "30 min", ms: 30 * 60 * 1000 },
+        { label: "1h", ms: 60 * 60 * 1000 },
+        { label: "2h", ms: 2 * 60 * 60 * 1000 },
+        { label: "4h", ms: 4 * 60 * 60 * 1000 },
+        { label: "8h", ms: 8 * 60 * 60 * 1000 },
+        { label: "Até eu encerrar", ms: 0 }
+      ];
+      var STALE_MS = 20 * 60 * 1000;
+      /* Sessão de 7 dias salva neste aparelho/navegador: quem já entrou
+         volta direto ao reabrir o site, sem digitar tudo de novo. */
+      var SESSION_KEY = "imparaveis_session_v1";
+      var SESSION_MS = 7 * 24 * 60 * 60 * 1000;
+
+      function svcById(id) { for (var i = 0; i < SERVICES.length; i++) if (SERVICES[i].id === id) return SERVICES[i]; return { id: id, label: id, color: "#9aa7bd" }; }
+      function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+      function normName(s) { return String(s || "").trim().toLowerCase().replace(/\s+/g, " "); }
+      function isAdminName(name) { var n = normName(name); return n === "hengel" || n === "hengel zembruski"; }
+      function initials(name) {
+        var parts = String(name || "?").trim().split(/\s+/);
+        var a = parts[0] ? parts[0].charAt(0) : "?";
+        var b = parts.length > 1 ? parts[parts.length - 1].charAt(0) : "";
+        return (a + b).toUpperCase();
+      }
+      function firstName(name) {
+        var parts = String(name || "Motorista").trim().split(/\s+/);
+        return parts[0] || "Motorista";
+      }
+      /* Online de verdade: mandou posição há menos de 90 segundos. */
+      function isOnlineNow(d) { return !!(d && d.ts && (Date.now() - d.ts) < 90000); }
+      function fmtClock(ts) { var d = new Date(ts); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); }
+      function fmtAgo(ts) {
+        var s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+        if (s < 45) return "agora mesmo";
+        var m = Math.floor(s / 60);
+        if (m < 60) return "há " + m + " min";
+        var h = Math.floor(m / 60);
+        return "há " + h + "h " + (m % 60) + "min";
+      }
+      function fmtDur(ms) {
+        var s = Math.max(0, Math.round(ms / 1000));
+        var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+        if (h > 0) return h + "h " + ("0" + m).slice(-2) + "min";
+        if (m > 0) return m + " min";
+        return ss + " s";
+      }
+
+      /* ================= State ================= */
+      var myId = "d" + Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+      var me = { name: "", services: [], car: "", carColor: "", plate: "", isAdmin: false };
+      var sharing = false;
+      var shareUntil = 0; // 0 = até encerrar
+      var myPos = null;   // {lat,lng,ts}
+      var geoWatchId = null;
+      var wakeLock = null;
+
+      var sessionExpiresAt = 0; // 0 = sem sessão salva
+      var sessionPersisted = false;
+
+      var client = null;
+      var brokerIdx = 0;
+      var connectAttempts = 0;
+      var connected = false;
+      var entered = false;
+      var enteredAt = 0;       // quando entrei no grupo (pra não confundir a sincronização inicial com "entrou agora")
+      var mqttConnectedAt = 0; // última conexão/reconexão ao servidor ao vivo
+
+      /* Popup rápido de entrada + popup de pânico com sirene */
+      var joinQueue = [];
+      var joinShowing = false;
+      var joinTimer = null;
+      var panicAlertId = null;          // motorista cujo alerta está no popup agora
+      var dismissedPanics = new Set();  // "id:ts" de alertas que eu já fechei no popup
+      var audioCtx = null;
+      var sirenNodes = null;
+      var ownSirenTimer = null;
+
+      var drivers = new Map(); // id -> {id,name,services,lat,lng,ts,until,panic}
+      var trails = new Map(); // id -> [{lat,lng,ts}] posições de hoje, pra rota e km do dia
+      var dmThreads = new Map(); // outroId -> [{mine,text,ts,fromName}]
+      var dmUnread = new Map(); // outroId -> qtd de mensagens não lidas
+      var selectedDriverId = null; // motorista com a ficha aberta
+      var lastTrailPub = 0, lastTrailPubCount = 0;
+      /* Persistência da rota e do tempo de compartilhamento neste aparelho:
+         se o navegador descartar a aba em segundo plano, a página recarrega
+         e tudo que vivia só na memória (rota do dia, horário de término)
+         zerava. Gravado no aparelho, volta de onde parou. */
+      /* Rota e tempo de compartilhamento são guardados POR GRUPO: quem
+         participa de dois grupos tem a rota de cada um separada. */
+      var TRAIL_KEY_BASE = "imparaveis_trail_v1";
+      var SHARE_KEY_BASE = "imparaveis_share_v1";
+      function trailKey() { return TRAIL_KEY_BASE + "_" + (enteredCode || "nogroup"); }
+      function shareKey() { return SHARE_KEY_BASE + "_" + (enteredCode || "nogroup"); }
+      /* Migração única: a versão anterior guardava tudo sem o código do
+         grupo; ao entrar no grupo principal, traz o que estava salvo. */
+      function migrateLegacyKeys() {
+        if (!isMainGroupCode(enteredCode)) return;
+        try {
+          if (!localStorage.getItem(trailKey()) && localStorage.getItem(TRAIL_KEY_BASE)) {
+            localStorage.setItem(trailKey(), localStorage.getItem(TRAIL_KEY_BASE));
+          }
+          if (!localStorage.getItem(shareKey()) && localStorage.getItem(SHARE_KEY_BASE)) {
+            localStorage.setItem(shareKey(), localStorage.getItem(SHARE_KEY_BASE));
+          }
+        } catch (e) {}
+      }
+      var trailSyncPending = true; /* esperando a rota guardada no servidor chegar, pra não apagar ela publicando uma rota menor */
+      var ownTrailHighWater = 0; /* maior nº de pontos da minha rota de hoje já visto */
+      var trailSaveAt = 0;
+      var trailDirty = false;
+      var knownPanicIds = new Set();
+      var promotedAdminNames = new Set(); // nomes (normalizados) promovidos a admin pelo Hengel
+      function driverIsAdmin(d) {
+        if (isMainGroupCode(enteredCode)) return isAdminName(d.name) || promotedAdminNames.has(normName(d.name));
+        /* Num grupo criado: o criador (pelo id dele, guardado na ficha do
+           grupo) é administrador, e quem ele promover também. */
+        if (groupInfo && groupInfo.creator && d.id === groupInfo.creator) return true;
+        if (d.id === myId && isCreatorOfCurrent()) return true;
+        return promotedAdminNames.has(normName(d.name));
+      }
+
+      var mapHandle = null;
+      var mapFailed = false;
+      var mapSig = "";
+      var lastMapBuild = 0;
+
+      /* Mapa da rota de hoje dentro da ficha do motorista */
+      var detailMapHandle = null;
+      var detailMapSig = "";
+      var detailMapLastBuild = 0;
+
+      /* ================= DOM ================= */
+      function $(id) { return document.getElementById(id); }
+      var toastTimer = null;
+      function toast(msg) {
+        var t = $("toast"); t.textContent = msg; t.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { t.classList.remove("show"); }, 3400);
+      }
+
+      /* ================= Sirene (som do pânico) =================
+         Sirene sintetizada no próprio aparelho, no volume máximo que o
+         navegador permite pra página. O áudio só destrava depois do
+         primeiro toque do usuário na tela (regra do navegador) — por
+         isso todo toque na página tenta destravar. */
+      function ensureAudio() {
+        if (!audioCtx) {
+          try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audioCtx = null; }
+        }
+        if (audioCtx && audioCtx.state === "suspended") {
+          try { audioCtx.resume(); } catch (e) {}
+        }
+      }
+      document.addEventListener("pointerdown", ensureAudio, false);
+      document.addEventListener("keydown", ensureAudio, false);
+      function startSiren() {
+        ensureAudio();
+        if (!audioCtx || sirenNodes) return;
+        try {
+          var osc = audioCtx.createOscillator();
+          osc.type = "square";
+          osc.frequency.value = 880;
+          var lfo = audioCtx.createOscillator();
+          lfo.type = "sine";
+          lfo.frequency.value = 0.7; /* sobe e desce como sirene de viatura */
+          var lfoGain = audioCtx.createGain();
+          lfoGain.gain.value = 260;
+          lfo.connect(lfoGain);
+          lfoGain.connect(osc.frequency);
+          var gain = audioCtx.createGain();
+          gain.gain.value = 0.9; /* volume máximo */
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start();
+          lfo.start();
+          sirenNodes = { osc: osc, lfo: lfo, gain: gain };
+        } catch (e) { sirenNodes = null; }
+      }
+      function stopSiren() {
+        if (!sirenNodes) return;
+        try { sirenNodes.osc.stop(); } catch (e) {}
+        try { sirenNodes.lfo.stop(); } catch (e) {}
+        try { sirenNodes.gain.disconnect(); } catch (e) {}
+        sirenNodes = null;
+      }
+      /* Quem aperta o próprio pânico ouve uma confirmação curta da sirene. */
+      function playOwnSirenBurst() {
+        startSiren();
+        clearTimeout(ownSirenTimer);
+        ownSirenTimer = setTimeout(function () { if (!panicAlertId) stopSiren(); }, 3000);
+      }
+
+      /* ================= Popup rápido: motorista entrou ================= */
+      function queueJoinPopup(name) {
+        joinQueue.push(name);
+        if (!joinShowing) nextJoinPopup();
+      }
+      function nextJoinPopup() {
+        var name = joinQueue.shift();
+        if (!name) { joinShowing = false; return; }
+        joinShowing = true;
+        var el = $("joinPopup");
+        $("joinPopupText").innerHTML = "<strong>" + esc(firstName(name)) + "</strong>&nbsp;entrou no grupo · online agora 🟢";
+        el.classList.add("show");
+        clearTimeout(joinTimer);
+        joinTimer = setTimeout(function () {
+          el.classList.remove("show");
+          joinTimer = setTimeout(nextJoinPopup, 350);
+        }, 3200);
+      }
+      function maybeJoinPopup(d) {
+        /* Nos primeiros segundos depois de entrar/conectar chegam as
+           posições guardadas de quem já estava online — isso é
+           sincronização, não é "entrou agora", então não abre popup. */
+        var since = Math.max(enteredAt || 0, mqttConnectedAt || 0);
+        if (!since || Date.now() - since < 15000) return;
+        if (d.ts && Date.now() - d.ts > 3 * 60 * 1000) return;
+        queueJoinPopup(d.name || "Motorista");
+      }
+
+      /* ================= Popup de pânico (tela cheia, piscando) ================= */
+      function panicKey(d) { return d.id + ":" + (d.panic && d.panic.ts ? d.panic.ts : 0); }
+      function syncPanicOverlay() {
+        var overlay = $("panicOverlay");
+        if (!overlay) return;
+        var current = panicAlertId ? drivers.get(panicAlertId) : null;
+        if (!current || !current.panic || current.id === myId) panicAlertId = null;
+        if (!panicAlertId) {
+          var candidate = null;
+          drivers.forEach(function (d) {
+            if (!d.panic || d.id === myId) return;
+            if (dismissedPanics.has(panicKey(d))) return;
+            if (!candidate || (d.panic.ts || 0) > (candidate.panic.ts || 0)) candidate = d;
+          });
+          if (candidate) panicAlertId = candidate.id;
+        }
+        if (!panicAlertId) {
+          overlay.classList.add("hidden");
+          stopSiren();
+          return;
+        }
+        var d = drivers.get(panicAlertId);
+        $("panicOverlayName").textContent = "PÂNICO — " + (d.name || "Motorista");
+        var bits = ["está pedindo ajuda agora!"];
+        if (d.car) bits.push("🚗 " + d.car + (d.carColor ? " " + d.carColor : "") + (d.plate ? " · placa " + d.plate : ""));
+        if (d.panic.ts) bits.push("Alerta às " + fmtClock(d.panic.ts));
+        $("panicOverlaySub").textContent = bits.join("\n");
+        var rUrl = routeUrl(d);
+        var routeBtn = $("panicOverlayRoute");
+        if (rUrl) { routeBtn.href = rUrl; routeBtn.classList.remove("hidden"); }
+        else routeBtn.classList.add("hidden");
+        $("panicOverlayClear").classList.toggle("hidden", !me.isAdmin);
+        overlay.classList.remove("hidden");
+        startSiren();
+      }
+      function dismissPanicAlert() {
+        if (panicAlertId) {
+          var d = drivers.get(panicAlertId);
+          if (d && d.panic) dismissedPanics.add(panicKey(d));
+        }
+        panicAlertId = null;
+        $("panicOverlay").classList.add("hidden");
+        stopSiren();
+        ensureAudio();
+        syncPanicOverlay(); /* se tiver outro alerta pendente, mostra ele */
+      }
+      $("panicOverlayClose").addEventListener("click", dismissPanicAlert);
+      $("panicOverlayClear").addEventListener("click", function () {
+        if (!me.isAdmin || !panicAlertId) return;
+        var d = drivers.get(panicAlertId);
+        if (d && d.panic) {
+          clearRetained(topicPanic(d.id));
+          d.panic = null;
+          knownPanicIds.delete(d.id);
+          toast("Alerta de " + d.name + " encerrado.");
+        }
+        panicAlertId = null;
+        renderAll(true);
+      });
+
+      /* ================= Location permission ================= */
+      var locState = "unknown"; // granted | prompt | denied | unsupported | unknown
+      function setLocUI() {
+        var gate = $("locStatusGate"), gateText = $("locStatusGateText");
+        var helpGate = $("locHelpGate"), helpMain = $("locHelpMain");
+        var banner = $("locBanner");
+        var btnGate = $("btnAllowLocGate"), btnMain = $("btnAllowLocMain");
+        if (!gate) return;
+        gate.classList.remove("ok", "denied", "waiting");
+        if (locState === "granted") {
+          gate.classList.add("ok");
+          gateText.textContent = "Localização permitida ✓ — você vai aparecer no mapa do grupo.";
+          btnGate.textContent = "✓ Localização permitida";
+          btnMain.textContent = "✓ Localização permitida";
+          helpGate.classList.remove("show");
+          helpMain.classList.remove("show");
+          banner.classList.remove("show");
+        } else if (locState === "denied") {
+          gate.classList.add("denied");
+          gateText.textContent = "Localização bloqueada neste navegador/aplicativo. Libere no passo a passo e toque no botão de novo.";
+          btnGate.textContent = "📍 Tentar permitir de novo";
+          btnMain.textContent = "📍 Tentar permitir de novo";
+          helpGate.classList.add("show");
+          helpMain.classList.add("show");
+          banner.classList.toggle("show", !!(entered && sharing));
+        } else if (locState === "unsupported") {
+          gate.classList.add("denied");
+          gateText.textContent = "Este aparelho/navegador não oferece localização. Tente abrir o link no Chrome ou no Safari.";
+          banner.classList.toggle("show", !!(entered && sharing));
+        } else {
+          gate.classList.add("waiting");
+          gateText.textContent = "Toque no botão e, quando o navegador perguntar, toque em Permitir — sem isso você não aparece no mapa.";
+          banner.classList.toggle("show", !!(entered && sharing && !myPos));
+        }
+      }
+      function inEmbeddedFrame() { try { return window.self !== window.top; } catch (e) { return true; } }
+      /* O estado de localização SÓ muda a partir de um pedido real de GPS
+         (getCurrentPosition). Nada de consultar a Permissions API na abertura:
+         dentro da janela de outro aplicativo ela responde "denied" mesmo com
+         tudo liberado no celular, e a tela já nascia "bloqueada" sem o
+         navegador nunca ter perguntado nada. */
+      function onGeoSuccess(pos) {
+        locState = "granted";
+        myPos = { lat: pos.coords.latitude, lng: pos.coords.longitude, ts: Date.now() };
+        setLocUI();
+        if (entered) {
+          if (!sharing) { startSharing(); }
+          else { upsertSelf(); publishPos(); updateShareStatus(); }
+        }
+      }
+      function onGeoError(err, startedAt) {
+        if (err && err.code === 1) {
+          locState = "denied";
+          setLocUI();
+          var instant = startedAt && (Date.now() - startedAt) < 1500;
+          if (instant && inEmbeddedFrame()) {
+            toast("Esta janela, aberta dentro de outro aplicativo, não repassa sua localização pra página. Abra o link direto no Chrome ou no Safari — mesmo grupo, mesmo código.");
+          } else if (instant) {
+            toast("O navegador respondeu \"bloqueado\" sem mostrar pergunta nenhuma — ele guardou uma negação antiga deste site. Siga o passo a passo na tela pra resetar e liberar.");
+          } else {
+            toast("Localização bloqueada. Siga o passo a passo na tela pra liberar.");
+          }
+        } else if (err && err.code === 3) {
+          if (locState !== "denied") locState = "prompt";
+          setLocUI();
+          toast("O GPS demorou demais pra responder. Confira se a localização do celular está ligada e toque no botão de novo.");
+        } else {
+          if (locState !== "denied") locState = "prompt";
+          setLocUI();
+          toast("Não consegui pegar seu GPS agora. Confira se o GPS do celular está ligado e tente de novo.");
+        }
+      }
+      function requestLocation() {
+        if (!navigator.geolocation) {
+          locState = "unsupported"; setLocUI();
+          toast("Este navegador não oferece localização. Abra o link no Chrome ou no Safari.");
+          return;
+        }
+        toast("Pedindo sua localização… se aparecer a pergunta do navegador, toque em Permitir.");
+        var startedAt = Date.now();
+        navigator.geolocation.getCurrentPosition(function (pos) {
+          onGeoSuccess(pos);
+          toast("Localização permitida! Você aparece no mapa do grupo.");
+        }, function (err) {
+          if (err && err.code === 3) {
+            /* GPS de alta precisão demorou: tenta de novo com precisão normal,
+               que responde bem mais rápido na maioria dos aparelhos. */
+            navigator.geolocation.getCurrentPosition(function (pos) {
+              onGeoSuccess(pos);
+              toast("Localização permitida! Você aparece no mapa do grupo.");
+            }, function (err2) { onGeoError(err2, startedAt); },
+            { enableHighAccuracy: false, timeout: 25000, maximumAge: 60000 });
+            return;
+          }
+          onGeoError(err, startedAt);
+        }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+      }
+      $("btnAllowLocGate").addEventListener("click", requestLocation);
+      $("btnAllowLocMain").addEventListener("click", requestLocation);
+      if (inEmbeddedFrame()) {
+        var ehG = $("embedHintGate"), ehM = $("embedHintMain");
+        if (ehG) ehG.style.display = "block";
+        if (ehM) ehM.style.display = "block";
+        var obG = $("btnOpenBrowserGate"), obM = $("btnOpenBrowserMain");
+        if (obG) obG.style.display = "flex";
+        if (obM) obM.style.display = "flex";
+      }
+      setLocUI();
+
+      /* ================= Gate ================= */
+      var selectedServices = new Set();
+      var selectedDuration = DURATIONS[1].ms; // 1h padrão
+
+      SERVICES.forEach(function (svc) {
+        var b = document.createElement("button");
+        b.type = "button"; b.className = "chip"; b.setAttribute("aria-pressed", "false");
+        b.innerHTML = '<span class="dot" style="background:' + svc.color + '"></span>' + esc(svc.label);
+        b.addEventListener("click", function () {
+          if (selectedServices.has(svc.id)) { selectedServices.delete(svc.id); b.setAttribute("aria-pressed", "false"); }
+          else { selectedServices.add(svc.id); b.setAttribute("aria-pressed", "true"); }
+        });
+        $("serviceChips").appendChild(b);
+      });
+      DURATIONS.forEach(function (d) {
+        var b = document.createElement("button");
+        b.type = "button"; b.className = "chip" + (d.ms === selectedDuration ? " sel" : "");
+        b.textContent = d.label;
+        b.addEventListener("click", function () {
+          selectedDuration = d.ms;
+          Array.prototype.forEach.call($("durationChips").children, function (c) { c.classList.remove("sel"); });
+          b.classList.add("sel");
+        });
+        $("durationChips").appendChild(b);
+      });
+
+      $("plateInput").addEventListener("input", function () {
+        var el = $("plateInput");
+        var v = el.value.toUpperCase();
+        if (el.value !== v) el.value = v;
+      });
+
+      /* Copiar o código do grupo (botão e o próprio código são clicáveis) */
+      var copyResetTimer = null;
+      function copyGroupCode() {
+        function done() {
+          var b = $("btnCopyCode");
+          if (b) {
+            b.textContent = "✓ Copiado!";
+            b.classList.add("copied");
+            clearTimeout(copyResetTimer);
+            copyResetTimer = setTimeout(function () { b.textContent = "📋 Copiar"; b.classList.remove("copied"); }, 2200);
+          }
+          toast("Código " + enteredCode + " copiado!");
+        }
+        function fallbackCopy() {
+          var ta = document.createElement("textarea");
+          ta.value = enteredCode;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try { ta.setSelectionRange(0, ta.value.length); } catch (e) {}
+          var ok = false;
+          try { ok = document.execCommand("copy"); } catch (e) {}
+          document.body.removeChild(ta);
+          if (ok) done();
+          else toast("Código do grupo: " + enteredCode);
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(enteredCode).then(done, fallbackCopy);
+        } else {
+          fallbackCopy();
+        }
+      }
+      $("btnCopyCode").addEventListener("click", copyGroupCode);
+      $("codeTextBtn").addEventListener("click", copyGroupCode);
+
+      /* ================= Sessão de 7 dias (salva neste aparelho) ================= */
+      function fmtDateTime(ts) {
+        var d = new Date(ts);
+        return ("0" + d.getDate()).slice(-2) + "/" + ("0" + (d.getMonth() + 1)).slice(-2) + " às " + fmtClock(ts);
+      }
+      function sessionRemainingText() {
+        if (!sessionExpiresAt) return "";
+        var ms = sessionExpiresAt - Date.now();
+        if (ms <= 0) return "expirada";
+        var days = Math.floor(ms / (24 * 60 * 60 * 1000));
+        var hours = Math.floor((ms % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000));
+        if (days >= 1) return "faltam " + days + (days === 1 ? " dia" : " dias");
+        if (hours >= 1) return "faltam " + hours + "h";
+        var mins = Math.max(1, Math.floor(ms / 60000));
+        return "faltam " + mins + " min";
+      }
+      function updateSessionUI() {
+        var el = $("settingsSession");
+        if (!el) return;
+        if (!sessionExpiresAt) { el.textContent = "—"; return; }
+        if (!sessionPersisted) { el.textContent = "Não salvou — este navegador não permitiu gravar"; return; }
+        el.textContent = "Logado até " + fmtDateTime(sessionExpiresAt) + " (" + sessionRemainingText() + ")";
+      }
+      function saveSession() {
+        try {
+          localStorage.setItem(SESSION_KEY, JSON.stringify({
+            v: 1,
+            code: enteredCode,
+            id: myId,
+            name: me.name,
+            car: me.car,
+            carColor: me.carColor,
+            plate: me.plate,
+            services: me.services,
+            durationMs: selectedDuration,
+            expiresAt: sessionExpiresAt
+          }));
+          sessionPersisted = true;
+          return true;
+        } catch (e) {
+          /* Navegador/janela que não permite gravar (ex.: janela dentro de
+             outro aplicativo): a sessão só dura enquanto a página estiver
+             aberta, e a tela avisa isso nas configurações. */
+          sessionPersisted = false;
+          return false;
+        }
+      }
+      function readSavedSession() {
+        try {
+          var raw = localStorage.getItem(SESSION_KEY);
+          if (!raw) return null;
+          var s = JSON.parse(raw);
+          if (!s || !s.name || !s.car || !s.carColor || !s.plate) return null;
+          if (!Array.isArray(s.services) || !s.services.length) return null;
+          if (typeof s.expiresAt !== "number") return null;
+          return s;
+        } catch (e) { return null; }
+      }
+      function clearSavedSession() {
+        sessionExpiresAt = 0;
+        sessionPersisted = false;
+        try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+      }
+      function syncDurationChips() {
+        Array.prototype.forEach.call($("durationChips").children, function (c, i) {
+          c.classList.toggle("sel", !!(DURATIONS[i] && DURATIONS[i].ms === selectedDuration));
+        });
+      }
+      function prefillGate(s) {
+        $("codeInput").value = s.code || "";
+        $("nameInput").value = s.name || "";
+        $("carInput").value = s.car || "";
+        $("carColorInput").value = s.carColor || "";
+        $("plateInput").value = s.plate || "";
+        selectedServices.clear();
+        (s.services || []).forEach(function (id) { selectedServices.add(id); });
+        Array.prototype.forEach.call($("serviceChips").children, function (c, i) {
+          c.setAttribute("aria-pressed", selectedServices.has(SERVICES[i].id) ? "true" : "false");
+        });
+        if (typeof s.durationMs === "number") { selectedDuration = s.durationMs; syncDurationChips(); }
+      }
+      function enterGroup(name, car, carColor, plate, servicesArr, restoredExpiresAt) {
+        me.name = name;
+        me.car = car;
+        me.carColor = carColor;
+        me.plate = plate;
+        me.services = servicesArr.slice();
+        /* Troca de grupo: limpa tudo que era do grupo anterior (motoristas,
+           rotas, conversas, alertas e admins promovidos daquele grupo). */
+        drivers.clear(); trails.clear(); dmThreads.clear(); dmUnread.clear();
+        knownPanicIds.clear(); dismissedPanics.clear(); panicAlertId = null;
+        promotedAdminNames.clear(); groupInfo = null; selectedDriverId = null;
+        trailSyncPending = true; ownTrailHighWater = 0;
+        migrateLegacyKeys();
+        restoreMyTrail();
+        me.isAdmin = isMainGroupCode(enteredCode)
+          ? isAdminName(name)
+          : (isCreatorOfCurrent() || promotedAdminNames.has(normName(name)));
+        entered = true;
+        enteredAt = Date.now();
+        ensureAudio();
+        if (restoredExpiresAt) {
+          sessionExpiresAt = restoredExpiresAt;
+          sessionPersisted = true;
+        } else {
+          sessionExpiresAt = Date.now() + SESSION_MS;
+          saveSession();
+        }
+        $("screen-gate").classList.add("hidden");
+        $("screen-main").classList.remove("hidden");
+        $("meLine").textContent = meLineText();
+        $("codeTextBtn").textContent = enteredCode || "••••••";
+        $("groupNameTitle").textContent = currentGroupName();
+        $("settingsGroupName").textContent = currentGroupName();
+        $("settingsCar").textContent = me.car || "—";
+        $("settingsCarColor").textContent = me.carColor || "—";
+        $("settingsPlate").textContent = me.plate || "—";
+        if (isMainGroupCode(enteredCode)) {
+          $("adminRowMain").classList.remove("hidden");
+          $("adminRowSecond").classList.remove("hidden");
+          $("settingsAdmin").textContent = "Hengel Zembruski";
+          $("adminHint").innerHTML = "Você entrou como administrador. Só administradores podem encerrar alertas dos colegas, remover motoristas e limpar os alertas do grupo. Pra dar os mesmos poderes ao Leonardo Fernandes, toque em <strong>“Promover a administrador”</strong> na ficha dele na lista de motoristas.";
+          $("btnLeave").textContent = "Sair do grupo e apagar meus dados deste aparelho";
+        } else {
+          $("adminRowMain").classList.remove("hidden");
+          $("adminRowSecond").classList.add("hidden");
+          $("settingsAdmin").textContent = isCreatorOfCurrent() ? "Você (criador do grupo)" : "Criador do grupo";
+          $("adminHint").innerHTML = "Você é o administrador deste grupo: pode encerrar alertas, remover alguém e promover outro familiar a administrador tocando em <strong>“Promover a administrador”</strong> na ficha dele.";
+          $("btnLeave").textContent = myGroups.length > 1 ? "Sair deste grupo" : "Sair do grupo e apagar meus dados deste aparelho";
+        }
+        if (me.isAdmin) $("adminTools").classList.remove("hidden");
+        else $("adminTools").classList.add("hidden");
+        renderMyGroupsUI();
+        updateSessionUI();
+        window.scrollTo(0, 0);
+        connectMqtt();
+        startSharing();
+        renderAll(true);
+        if (restoredExpiresAt) {
+          toast("Bem-vindo de volta, " + me.name.split(" ")[0] + "! Você entrou direto — sua sessão vale até " + fmtDateTime(sessionExpiresAt) + ".");
+        } else if (!sessionPersisted) {
+          toast("Você entrou! Mas este navegador não permitiu salvar sua sessão de 7 dias — abrindo pelo Chrome/Safari, ela salva.");
+        }
+      }
+
+      function meLineText() {
+        var base = me.name + " · " + me.services.map(function (id) { return svcById(id).label; }).join(" + ");
+        if (me.car) base += " · " + me.car + (me.carColor ? " " + me.carColor : "");
+        if (me.plate) base += " · " + me.plate;
+        if (me.isAdmin) base += " · Administrador";
+        return base;
+      }
+
+      $("gateForm").addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var err = $("gateError");
+        function fail(msg) { err.textContent = msg; err.classList.add("show"); }
+        err.classList.remove("show");
+        var code = $("codeInput").value.trim().toUpperCase();
+        var name = $("nameInput").value.trim();
+        var car = $("carInput").value.trim().replace(/\s+/g, " ");
+        var carColor = $("carColorInput").value.trim().replace(/\s+/g, " ");
+        var plate = $("plateInput").value.trim().toUpperCase().replace(/\s+/g, " ");
+        /* Valida os dados do perfil e entra no grupo já escolhido. */
+        function proceed() {
+          if (!name) { fail("Digite seu nome pra o grupo saber quem é você."); return; }
+          if (!car) { fail("Informe o modelo do seu carro (ex.: Prisma, Voyage, Onix). Sem o carro, você não entra no grupo."); $("carInput").focus(); return; }
+          if (!carColor) { fail("Informe a cor do seu carro (ex.: prata, branco, preto). Sem a cor, você não entra no grupo."); $("carColorInput").focus(); return; }
+          if (!plate) { fail("Informe a placa do seu carro. Sem a placa, você não entra no grupo."); $("plateInput").focus(); return; }
+          if (selectedServices.size === 0) { fail("Marque pelo menos um serviço que você está fazendo."); return; }
+          enterGroup(name, car, carColor, plate, Array.from(selectedServices), 0);
+        }
+        if (codeMatches(code)) {
+          /* Grupo principal Os Imparáveis: código conferido pelo hash. */
+          setGroupCode(code);
+          addGroup({ code: code, name: MAIN_GROUP_NAME, mine: false, creatorId: "" });
+          proceed();
+          return;
+        }
+        var known = findGroup(code);
+        if (known) { setGroupCode(code); proceed(); return; }
+        if (/^[A-Z0-9]{6}$/.test(code)) {
+          /* Código de um grupo criado por outra pessoa (ex.: família):
+             procura o grupo no servidor antes de entrar. */
+          var btn = $("enterBtn");
+          btn.disabled = true;
+          btn.textContent = "Procurando o grupo…";
+          probeGroup(code, function (ok, info) {
+            btn.disabled = false;
+            btn.textContent = "Entrar e compartilhar localização";
+            if (!ok) { fail("Código não encontrado. Confira o código com quem criou o grupo e tente de novo."); return; }
+            addGroup({ code: code, name: (info && info.name) || ("Grupo " + code), mine: false, creatorId: (info && info.creator) || "" });
+            setGroupCode(code);
+            proceed();
+          });
+          return;
+        }
+        fail("Código do grupo incorreto. Confira o código com o grupo e tente de novo.");
+      });
+
+      /* ================= Criar / trocar / excluir grupo ================= */
+      function profileFromGate() {
+        return {
+          name: $("nameInput").value.trim(),
+          car: $("carInput").value.trim().replace(/\s+/g, " "),
+          carColor: $("carColorInput").value.trim().replace(/\s+/g, " "),
+          plate: $("plateInput").value.trim().toUpperCase().replace(/\s+/g, " "),
+          services: Array.from(selectedServices)
+        };
+      }
+      function syncCreateCard() {
+        var mine = createdGroup();
+        $("createGroupForm").classList.toggle("hidden", !!mine);
+        $("createGroupDone").classList.toggle("hidden", !mine);
+        if (mine) {
+          $("createGroupDoneText").innerHTML = "Você já criou o grupo <strong>" + esc(mine.name) + "</strong> (código <strong>" + esc(mine.code) + "</strong>) neste aparelho. Limite: 1 grupo criado por pessoa — pra criar outro, exclua o atual.";
+        }
+      }
+      function createMyGroup() {
+        var errEl = $("createGroupError");
+        function fail(m) { errEl.textContent = m; errEl.classList.add("show"); }
+        errEl.classList.remove("show");
+        if (createdGroup()) { fail("Você já tem um grupo criado neste aparelho. Exclua o atual pra criar outro."); return; }
+        var gname = $("newGroupNameInput").value.trim().replace(/\s+/g, " ");
+        if (!gname) { fail("Dê um nome pro grupo (ex.: Família Zembruski)."); $("newGroupNameInput").focus(); return; }
+        var p = profileFromGate();
+        if (!p.name) { fail("Preencha seu nome no formulário acima primeiro."); $("nameInput").focus(); return; }
+        if (!p.car) { fail("Preencha o modelo do seu carro no formulário acima primeiro."); $("carInput").focus(); return; }
+        if (!p.carColor) { fail("Preencha a cor do seu carro no formulário acima primeiro."); $("carColorInput").focus(); return; }
+        if (!p.plate) { fail("Preencha a placa do seu carro no formulário acima primeiro."); $("plateInput").focus(); return; }
+        if (!p.services.length) { fail("Marque pelo menos um serviço no formulário acima primeiro."); return; }
+        var code = genGroupCode();
+        var g = { code: code, name: gname, mine: true, creatorId: myId };
+        addGroup(g);
+        setGroupCode(code);
+        enterGroup(p.name, p.car, p.carColor, p.plate, p.services, 0);
+        showCreatedCode(g);
+        syncCreateCard();
+        toast("Grupo “" + gname + "” criado! Compartilhe o código com a família.");
+      }
+      function waShareText(g) {
+        return "Entra no meu grupo " + g.name + " no Localizador Os Imparáveis! Abre o link https://localizador-imparaveis.vercel.app e digita o código " + g.code + " — aí a gente se vê no mapa ao vivo. 📍";
+      }
+      function fillCreatedCode(g) {
+        $("createdCodeBig").textContent = g.code;
+        $("createdCodeName").textContent = g.name + " · você é o administrador";
+        $("btnShareCreatedWa").href = "https://wa.me/?text=" + encodeURIComponent(waShareText(g));
+      }
+      function showCreatedCode(g) {
+        fillCreatedCode(g);
+        $("createdCodeBox").classList.remove("hidden");
+        var box = $("createdCodeBox");
+        if (box.scrollIntoView) box.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      function copyCreatedCode() {
+        var g = createdGroup();
+        if (!g) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(g.code).then(function () { toast("Código " + g.code + " copiado!"); }, function () { toast("Código do grupo: " + g.code); });
+        } else toast("Código do grupo: " + g.code);
+      }
+      function deleteCreatedGroup() {
+        var g = createdGroup();
+        if (!g) return;
+        if (!window.confirm("Excluir o grupo “" + g.name + "” (" + g.code + ")? A família não vai mais conseguir entrar com esse código. Você pode criar outro depois.")) return;
+        var wasCurrent = enteredCode === g.code;
+        if (wasCurrent && client && connected) clearRetained(topicInfo());
+        removeGroup(g.code);
+        $("createdCodeBox").classList.add("hidden");
+        syncCreateCard();
+        renderMyGroupsUI();
+        if (!wasCurrent) { toast("Grupo excluído. Você já pode criar outro."); return; }
+        /* Saí do grupo excluído: volta pro grupo principal se participo dele,
+           senão sai de tudo e apaga a sessão. */
+        var main = null;
+        for (var i = 0; i < myGroups.length; i++) if (isMainGroupCode(myGroups[i].code)) { main = myGroups[i]; break; }
+        if (main && me.name && me.car) {
+          switchGroup(main.code);
+          toast("Grupo excluído. Você voltou para Os Imparáveis.");
+        } else {
+          leaveGroup();
+          toast("Grupo excluído.");
+        }
+      }
+      function switchGroup(code) {
+        if (!findGroup(code) && !codeMatches(code)) return;
+        if (enteredCode === code && entered) return;
+        if (entered) {
+          stopSharing(true);
+          try { if (client) client.end(true); } catch (e) {}
+          client = null; connected = false;
+        }
+        setGroupCode(code);
+        saveSession(); /* a sessão passa a apontar pro grupo atual */
+        enterGroup(me.name, me.car, me.carColor, me.plate, me.services.slice(), sessionExpiresAt || 0);
+      }
+      function renderMyGroupsUI() {
+        var list = $("myGroupsList");
+        if (!list) return;
+        var mine = createdGroup();
+        $("createLimitNote").style.display = mine ? "block" : "none";
+        var html = "";
+        if (!myGroups.length) {
+          html = '<p class="hint">Você só participa do grupo Os Imparáveis.</p>';
+        } else {
+          myGroups.forEach(function (g) {
+            var cur = g.code === enteredCode;
+            html += '<div class="group-row"><div class="gname"><b>' + esc(g.name) + '</b><span>código ' + esc(g.code) +
+              (g.mine ? ' · <span class="badge-mine">criado por você</span>' : '') +
+              (cur ? ' · <span class="badge-cur">atual</span>' : '') + '</span></div>';
+            if (!cur) html += '<button type="button" class="btn btn-mini" data-switch="' + esc(g.code) + '">Trocar</button>';
+            html += '</div>';
+          });
+        }
+        list.innerHTML = html;
+        Array.prototype.forEach.call(list.querySelectorAll("[data-switch]"), function (b) {
+          b.addEventListener("click", function () { switchGroup(b.getAttribute("data-switch")); });
+        });
+        var showCode = !!(mine && mine.code === enteredCode);
+        $("createdCodeBox").classList.toggle("hidden", !showCode);
+        if (showCode) fillCreatedCode(mine);
+      }
+      /* Volta pra tela de entrada sem apagar a sessão, pra criar o grupo. */
+      function goToGateKeepSession() {
+        if (entered) {
+          stopSharing(true);
+          entered = false;
+          try { if (client) client.end(true); } catch (e) {}
+          client = null; connected = false;
+          drivers.clear(); trails.clear(); dmThreads.clear(); dmUnread.clear();
+          if (mapHandle) { try { mapHandle.destroy(); } catch (e) {} mapHandle = null; mapSig = ""; }
+          $("driverDetail").classList.add("hidden");
+          $("panicOverlay").classList.add("hidden");
+          stopSiren();
+        }
+        prefillGate({ code: enteredCode, name: me.name, car: me.car, carColor: me.carColor, plate: me.plate, services: me.services, durationMs: selectedDuration });
+        syncCreateCard();
+        $("screen-main").classList.add("hidden");
+        $("screen-gate").classList.remove("hidden");
+        window.scrollTo(0, 0);
+        var cc = $("createGroupCard");
+        if (cc && cc.scrollIntoView) cc.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      $("btnCreateGroup").addEventListener("click", createMyGroup);
+      $("btnCopyCreatedCode").addEventListener("click", copyCreatedCode);
+      $("btnDeleteCreated").addEventListener("click", deleteCreatedGroup);
+      $("btnDeleteCreatedGate").addEventListener("click", deleteCreatedGroup);
+      $("btnCreateFromMain").addEventListener("click", goToGateKeepSession);
+
+      /* ================= MQTT ================= */
+      function topicPos(id) { return TOPIC_BASE + "drivers/" + id + "/pos"; }
+      function topicPanic(id) { return TOPIC_BASE + "drivers/" + id + "/panic"; }
+      function topicTrail(id) { return TOPIC_BASE + "drivers/" + id + "/trail"; }
+      function topicDm(id) { return TOPIC_BASE + "dm/" + id; }
+      function topicAudio(id) { return TOPIC_BASE + "drivers/" + id + "/audio"; } /* só pra limpar áudios antigos ao remover */
+      function topicControl() { return TOPIC_BASE + "control"; }
+
+      function setConn(state, text) {
+        var pill = $("connPill");
+        pill.classList.remove("on", "warn");
+        if (state === "on") pill.classList.add("on");
+        if (state === "warn") pill.classList.add("warn");
+        $("connText").textContent = text;
+      }
+
+      /* Procura um grupo criado pelo código digitado: conecta no servidor e
+         espera a ficha do grupo (mensagem guardada). Se não chegar nada em
+         8 segundos, o código não existe ou foi digitado errado. */
+      function probeGroup(code, cb) {
+        probing = true;
+        probeCb = cb;
+        groupInfo = null;
+        setGroupCode(code);
+        connectMqtt();
+        clearTimeout(probeTimer);
+        probeTimer = setTimeout(function () { if (probing) finishProbe(false); }, 8000);
+      }
+      function finishProbe(ok) {
+        if (!probing) return;
+        probing = false;
+        clearTimeout(probeTimer);
+        var cb = probeCb; probeCb = null;
+        try { if (client) client.end(true); } catch (e) {}
+        client = null; connected = false;
+        var info = ok ? groupInfo : null;
+        if (cb) cb(ok, info);
+      }
+
+      function connectMqtt() {
+        if (typeof mqtt === "undefined") {
+          setConn("warn", "Sem conexão com o servidor");
+          toast("Não foi possível carregar a conexão ao vivo. Verifique sua internet e recarregue a página.");
+          return;
+        }
+        var broker = BROKERS[brokerIdx];
+        setConn("warn", "Conectando…");
+        try { if (client) { client.end(true); } } catch (e) {}
+        client = mqtt.connect(broker.url, {
+          clientId: "imparaveis-" + myId + "-" + Math.random().toString(36).slice(2, 6),
+          reconnectPeriod: 3000,
+          connectTimeout: 10000,
+          /* keepalive bem folgado: com o app minimizado, o navegador congela
+             os temporizadores e o ping da conexão não sai. Com 30s, o
+             servidor derrubava a conexão em ~45s de segundo plano e o
+             motorista sumia do mapa (era o "recarrega tudo" ao voltar).
+             Com 240s, o servidor só desiste depois de ~6 minutos sem
+             nenhum sinal — tempo de sobra pra minimizar e voltar. */
+          keepalive: 240,
+          will: { topic: topicPos(myId), payload: "", qos: 1, retain: true }
+        });
+        client.on("connect", function () {
+          connected = true; connectAttempts = 0;
+          mqttConnectedAt = Date.now();
+          trailSyncPending = true; /* esperar a rota guardada chegar antes de publicar a minha */
+          setConn("on", "Conectado · ao vivo");
+          if (probing) {
+            client.subscribe([topicInfo()], { qos: 1 });
+            return;
+          }
+          client.subscribe([TOPIC_BASE + "drivers/+/pos", TOPIC_BASE + "drivers/+/panic", TOPIC_BASE + "drivers/+/trail", topicDm(myId), topicControl(), TOPIC_BASE + "admins", topicInfo()], { qos: 1 }, function () {
+            publishGroupInfo();
+            if (sharing) publishPos();
+          });
+        });
+        client.on("reconnect", function () { setConn("warn", "Reconectando…"); });
+        client.on("offline", function () { connected = false; setConn("warn", "Sem sinal · tentando de novo"); });
+        client.on("close", function () { connected = false; });
+        client.on("error", function () {
+          connectAttempts++;
+          if (!connected && connectAttempts >= 2 && brokerIdx < BROKERS.length - 1) {
+            brokerIdx++;
+            connectAttempts = 0;
+            setConn("warn", "Trocando de servidor…");
+            connectMqtt();
+          }
+        });
+        client.on("message", onMessage);
+      }
+
+      function pub(topic, payload, retain) {
+        if (!client || !connected) return false;
+        try {
+          client.publish(topic, payload, { qos: 1, retain: !!retain }, function (err) {
+            if (err) toast("Falha ao enviar. Verifique a conexão.");
+          });
+          return true;
+        } catch (e) { return false; }
+      }
+      function clearRetained(topic) { pub(topic, "", true); }
+
+      function publishAdmins() {
+        pub(TOPIC_BASE + "admins", JSON.stringify({ names: Array.from(promotedAdminNames), ts: Date.now() }), true);
+      }
+      function updateAdminUI() {
+        var wasAdmin = me.isAdmin;
+        me.isAdmin = isMainGroupCode(enteredCode)
+          ? (isAdminName(me.name) || promotedAdminNames.has(normName(me.name)))
+          : (isCreatorOfCurrent() || promotedAdminNames.has(normName(me.name)));
+        $("adminTools").classList.toggle("hidden", !me.isAdmin);
+        if (entered) {
+          $("meLine").textContent = meLineText();
+        }
+        if (me.isAdmin && !wasAdmin && entered) toast("Você agora é administrador do grupo!");
+      }
+
+      function onMessage(topic, payloadBuf) {
+        var payload = payloadBuf ? payloadBuf.toString() : "";
+        if (topic === topicInfo()) {
+          if (payload) {
+            try {
+              var gi = JSON.parse(payload);
+              if (gi && gi.code === enteredCode) {
+                groupInfo = gi;
+                var g0 = findGroup(enteredCode);
+                if (g0 && gi.name && g0.name !== gi.name) { g0.name = gi.name; saveGroups(); }
+                if (entered) { $("groupNameTitle").textContent = currentGroupName(); $("settingsGroupName").textContent = currentGroupName(); }
+              }
+            } catch (e) {}
+          }
+          if (probing) finishProbe(true);
+          return;
+        }
+        if (topic === TOPIC_BASE + "admins") {
+          promotedAdminNames.clear();
+          if (payload) {
+            try {
+              var adm = JSON.parse(payload);
+              (adm.names || []).forEach(function (n) { promotedAdminNames.add(normName(n)); });
+            } catch (e) {}
+          }
+          updateAdminUI();
+          renderAll(false);
+          return;
+        }
+        if (topic === topicControl()) {
+          if (!payload) return;
+          try {
+            var ctl = JSON.parse(payload);
+            if (ctl.type === "kick" && ctl.id === myId && entered) {
+              stopSharing(true);
+              toast("Você foi removido do grupo pelo administrador.");
+              leaveGroup();
+            }
+          } catch (e) {}
+          return;
+        }
+        var dmMatch = topic.match(/dm\/([^/]+)$/);
+        if (dmMatch) {
+          if (dmMatch[1] !== myId || !payload) return;
+          var dm; try { dm = JSON.parse(payload); } catch (e) { return; }
+          if (!dm || !dm.text || dm.fromId === myId) return;
+          handleIncomingDm(dm);
+          return;
+        }
+        var m = topic.match(/drivers\/([^/]+)\/(pos|panic|trail)$/);
+        if (!m) return;
+        var id = m[1], kind = m[2];
+        if (kind === "pos") {
+          if (!payload) { drivers.delete(id); knownPanicIds.delete(id); renderAll(true); return; }
+          var p; try { p = JSON.parse(payload); } catch (e) { return; }
+          if (typeof p.lat !== "number" || typeof p.lng !== "number") return;
+          var isNewDriver = id !== myId && !drivers.has(id);
+          var d = drivers.get(id) || { id: id };
+          d.name = p.name || d.name || "Motorista";
+          if (p.car) d.car = p.car;
+          if (p.carColor) d.carColor = p.carColor;
+          if (p.plate) d.plate = p.plate;
+          d.services = Array.isArray(p.services) ? p.services : (d.services || []);
+          d.lat = p.lat; d.lng = p.lng; d.ts = p.ts || Date.now();
+          d.until = p.until || 0;
+          drivers.set(id, d);
+          addTrailPoint(id, p.lat, p.lng, d.ts);
+          renderAll(false);
+          if (isNewDriver) mayb

@@ -429,6 +429,14 @@
       #locBanner .btn { min-height: 44px; font-size: 15px; border-radius: 10px; }
       #btnAllowLocMain { background: var(--red); color: #fff; }
       #locBanner .loc-help { background: var(--card); }
+      .big-code { font-size: 40px; font-weight: 800; letter-spacing: 10px; text-align: center; color: #f5b301; background: var(--card2); border: 1.5px dashed #f5b301; border-radius: 14px; padding: 14px 8px; margin: 10px 0 4px; }
+      .group-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+      .group-row:last-child { border-bottom: 0; }
+      .group-row .gname { flex: 1; min-width: 0; }
+      .group-row .gname b { display: block; font-size: 15px; }
+      .group-row .gname span { font-size: 13px; color: var(--muted); }
+      .badge-cur { font-size: 12px; font-weight: 800; color: #2fbf71; }
+      .badge-mine { font-size: 12px; font-weight: 800; color: #f5b301; }
     </style>
   </head>
   <body>
@@ -501,6 +509,26 @@
         <p class="hint session-note" id="sessionHint">🔒 Ao entrar, seu nome, carro, cor e placa ficam salvos <strong>neste aparelho e neste navegador por 7 dias</strong>: se fechar o site sem querer, é só reabrir que você entra direto, sem digitar tudo de novo. Depois de 7 dias, ele pede pra entrar de novo. Pra sair antes e apagar seus dados deste aparelho, use <strong>“Sair do grupo”</strong> lá dentro.</p>
       </form>
 
+      <div class="card" id="createGroupCard">
+        <span class="field-label">👨‍👩‍👧‍👦 Criar meu grupo (família)</span>
+        <p class="hint" style="margin-top:6px">Quer monitorar a família? Crie seu próprio grupo: você vira o administrador dele, recebe um código e compartilha com quem quiser. <strong>Limite: 1 grupo criado por aparelho.</strong></p>
+        <div id="createGroupForm">
+          <label class="field-label" for="newGroupNameInput">Nome do grupo</label>
+          <input id="newGroupNameInput" class="text-input" type="text" autocomplete="off" maxlength="30" placeholder="Ex.: Família Zembruski" />
+          <p class="form-error" id="createGroupError" role="alert"></p>
+          <div class="stack">
+            <button type="button" class="btn btn-primary" id="btnCreateGroup">➕ Criar meu grupo</button>
+          </div>
+          <p class="hint">Primeiro preencha seu nome, carro, cor, placa e serviços no formulário acima — são os mesmos dados pra entrar no grupo criado.</p>
+        </div>
+        <div id="createGroupDone" class="hidden">
+          <p class="hint" id="createGroupDoneText"></p>
+          <div class="stack">
+            <button type="button" class="btn btn-ghost" id="btnDeleteCreatedGate">🗑️ Excluir meu grupo</button>
+          </div>
+        </div>
+      </div>
+
       <div class="reminder">
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z" fill="#f5b301" stroke="#0b1220" stroke-width="1.4" stroke-linejoin="round"/><path d="M12 9.5v4.6" stroke="#0b1220" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17.2" r="1.3" fill="#0b1220"/></svg>
         <p><strong>Fechou sem querer? Sem problema.</strong> Depois de entrar, você fica logado por <strong>7 dias</strong> neste aparelho: é só reabrir o site que você entra direto e volta a compartilhar. Só atenção: enquanto o navegador estiver fechado, sua posição não é enviada pro grupo — reabriu, voltou pro mapa.</p>
@@ -530,7 +558,7 @@
 
       <div class="topbar">
         <div>
-          <div class="group-name">Os Imparáveis</div>
+          <div class="group-name" id="groupNameTitle">Os Imparáveis</div>
           <div class="group-sub" id="meLine">—</div>
         </div>
         <span class="status-pill" id="connPill"><span class="sdot"></span><span id="connText">Conectando…</span></span>
@@ -584,19 +612,37 @@
       <div class="card" id="groupCard">
         <span class="field-label">Grupo e configurações</span>
         <ul class="settings-list">
-          <li><span class="k">Grupo</span><span class="v">Os Imparáveis</span></li>
+          <li><span class="k">Grupo</span><span class="v" id="settingsGroupName">Os Imparáveis</span></li>
           <li><span class="k">Código do grupo</span><span class="v code-cell"><button type="button" class="code-val" id="codeTextBtn" title="Toque para copiar o código">••••••</button><button type="button" class="copy-btn" id="btnCopyCode">📋 Copiar</button></span></li>
           <li><span class="k">Seu carro</span><span class="v" id="settingsCar">—</span></li>
           <li><span class="k">Cor do carro</span><span class="v" id="settingsCarColor">—</span></li>
           <li><span class="k">Sua placa</span><span class="v" id="settingsPlate">—</span></li>
           <li><span class="k">Sessão neste aparelho</span><span class="v" id="settingsSession">—</span></li>
-          <li><span class="k">Administrador</span><span class="v">Hengel Zembruski</span></li>
-          <li><span class="k">Segundo administrador</span><span class="v">Leonardo Fernandes (Prisma) — administrador</span></li>
+          <li id="adminRowMain"><span class="k">Administrador</span><span class="v" id="settingsAdmin">Hengel Zembruski</span></li>
+          <li id="adminRowSecond"><span class="k">Segundo administrador</span><span class="v">Leonardo Fernandes (Prisma) — administrador</span></li>
         </ul>
         <div id="adminTools" class="hidden">
-          <p class="hint" style="margin-top:12px">Você entrou como administrador. Só administradores podem encerrar alertas dos colegas, remover motoristas e limpar os alertas do grupo. Pra dar os mesmos poderes ao Leonardo Fernandes, toque em <strong>“Promover a administrador”</strong> na ficha dele na lista de motoristas.</p>
+          <p class="hint" id="adminHint" style="margin-top:12px">Você entrou como administrador. Só administradores podem encerrar alertas dos colegas, remover motoristas e limpar os alertas do grupo. Pra dar os mesmos poderes ao Leonardo Fernandes, toque em <strong>“Promover a administrador”</strong> na ficha dele na lista de motoristas.</p>
           <div class="stack">
             <button type="button" class="btn btn-ghost" id="btnClearAllPanics" style="min-height:56px">Encerrar todos os alertas de pânico</button>
+          </div>
+        </div>
+        <div id="myGroupsBox" style="margin-top:14px">
+          <span class="field-label">Meus grupos</span>
+          <div id="myGroupsList" style="margin-top:8px"></div>
+          <div class="stack" style="margin-top:10px">
+            <button type="button" class="btn btn-ghost" id="btnCreateFromMain">➕ Criar meu grupo (família)</button>
+          </div>
+          <p class="hint" id="createLimitNote" style="display:none">Você já criou um grupo neste aparelho (limite: 1 grupo criado por pessoa). Pra criar outro, exclua o atual.</p>
+        </div>
+        <div id="createdCodeBox" class="hidden" style="margin-top:14px">
+          <span class="field-label">🎉 Seu grupo criado — compartilhe o código</span>
+          <div class="big-code" id="createdCodeBig">••••••</div>
+          <p class="hint" id="createdCodeName" style="text-align:center"></p>
+          <div class="stack">
+            <button type="button" class="btn btn-primary" id="btnCopyCreatedCode">📋 Copiar código</button>
+            <a class="btn btn-ghost" id="btnShareCreatedWa" href="#" target="_blank" rel="noopener" style="text-decoration:none;text-align:center">💬 Compartilhar no WhatsApp</a>
+            <button type="button" class="btn btn-ghost" id="btnDeleteCreated">🗑️ Excluir meu grupo</button>
           </div>
         </div>
         <div class="stack">

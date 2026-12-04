@@ -116,6 +116,16 @@
       var dmUnread = new Map(); // outroId -> qtd de mensagens não lidas
       var selectedDriverId = null; // motorista com a ficha aberta
       var lastTrailPub = 0, lastTrailPubCount = 0;
+      /* Persistência da rota e do tempo de compartilhamento neste aparelho:
+         se o navegador descartar a aba em segundo plano, a página recarrega
+         e tudo que vivia só na memória (rota do dia, horário de término)
+         zerava. Gravado no aparelho, volta de onde parou. */
+      var TRAIL_KEY = "imparaveis_trail_v1";
+      var SHARE_KEY = "imparaveis_share_v1";
+      var trailSyncPending = true; /* esperando a rota guardada no servidor chegar, pra não apagar ela publicando uma rota menor */
+      var ownTrailHighWater = 0; /* maior nº de pontos da minha rota de hoje já visto */
+      var trailSaveAt = 0;
+      var trailDirty = false;
       var knownPanicIds = new Set();
       var promotedAdminNames = new Set(); // nomes (normalizados) promovidos a admin pelo Hengel
       function driverIsAdmin(d) { return isAdminName(d.name) || promotedAdminNames.has(normName(d.name)); }
@@ -644,6 +654,7 @@
         client.on("connect", function () {
           connected = true; connectAttempts = 0;
           mqttConnectedAt = Date.now();
+          trailSyncPending = true; /* esperar a rota guardada chegar antes de publicar a minha */
           setConn("on", "Conectado · ao vivo");
           client.subscribe([TOPIC_BASE + "drivers/+/pos", TOPIC_BASE + "drivers/+/panic", TOPIC_BASE + "drivers/+/trail", topicDm(myId), topicControl(), TOPIC_BASE + "admins"], { qos: 1 }, function () {
             if (sharing) publishPos();
@@ -767,6 +778,7 @@
           var tr; try { tr = JSON.parse(payload); } catch (e) { return; }
           if (tr && Array.isArray(tr.points)) {
             mergeTrail(id, tr.points);
+            if (id === myId) trailSyncPending = false;
             if (selectedDriverId === id) { refreshDetailStats(); maybeBuildMap(false); }
           }
         }
@@ -815,7 +827,14 @@
 
       function startSharing() {
         sharing = true;
-        shareUntil = selectedDuration > 0 ? Date.now() + selectedDuration : 0;
+        /* Continua de onde parou: se já tinha um compartilhamento salvo
+           hoje (a aba foi descartada em segundo plano e a página
+           recarregou), reaproveita o horário de término em vez de
+           recomeçar do zero. Só começa uma janela nova quando não há
+           nada salvo ou a anterior já venceu. */
+        var saved = readSavedShare();
+        shareUntil = saved ? saved.until : (selectedDuration > 0 ? Date.now() + selectedDuration : 0);
+        saveShareState();
         $("btnShareAgain").classList.add("hidden");
         $("btnStop").classList.remove("hidden");
         startGeoWatch(false);
@@ -846,6 +865,8 @@
       function stopSharing(silent) {
         if (!sharing && !silent) { /* still allow clearing */ }
         maybePublishTrail(true); /* guarda a rota final de hoje antes de sair do mapa */
+        clearShareState();
+        saveMyTrail(true);
         sharing = false;
         if (geoWatchId !== null && navigator.geolocation) { navigator.geolocation.clearWatch(geoWatchId); geoWatchId = null; }
         if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
@@ -897,10 +918,15 @@
           setLocUI();
         }
       }
+      /* Minimizar NÃO pausa nada: a vigia do GPS continua ligada, o
+         compartilhamento continua ativo e a rota e o tempo são gravados
+         no aparelho na hora, pra nada se perder se o navegador descartar
+         a aba. Só param de marcar quem aperta Sair ou fecha o navegador. */
       document.addEventListener("visibilitychange", function () {
-        if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
+        if (document.visibilityState === "hidden") { hiddenAt = Date.now(); saveMyTrail(true); saveShareState(); return; }
         if (document.visibilityState === "visible") resumeApp(false);
       });
+      window.addEventListener("pagehide", function () { saveMyTrail(true); saveShareState(); });
       /* Página restaurada da memória do navegador (volta instantânea, sem
          baixar nada de novo): as conexões podem ter morrido enquanto ela
          estava guardada — retoma do mesmo jeito. */
@@ -927,7 +953,7 @@
       }
 
       /* publish loop + expiry + clocks */
-      setInterval(function () { if (sharing) { publishPos(); maybePublishTrail(false); } }, 5000);
+      setInterval(function () { if (sharing) { publishPos(); maybePublishTrail(false); saveMyTrail(false); } }, 5000);
       setInterval(function () {
         if (entered && sessionExpiresAt && Date.now() >= sessionExpiresAt) {
           leaveGroup();
@@ -1016,6 +1042,53 @@
           Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
         return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
       }
+      function dayKey(ts) { var d = new Date(ts); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
+      /* Grava minha rota de hoje no aparelho (no máximo 1x a cada 10s, pra
+         não pesar). Forçado ao minimizar/fechar e ao encerrar. */
+      function saveMyTrail(force) {
+        if (!trailDirty && !force) return;
+        var now = Date.now();
+        if (!force && now < trailSaveAt) return;
+        trailSaveAt = now + 10000;
+        trailDirty = false;
+        try {
+          var arr = trailFor(myId);
+          if (!arr.length) { try { localStorage.removeItem(TRAIL_KEY); } catch (e) {} return; }
+          var pts = arr.slice(-800).map(function (p) { return { lat: p.lat, lng: p.lng, ts: p.ts }; });
+          localStorage.setItem(TRAIL_KEY, JSON.stringify({ id: myId, day: dayKey(now), points: pts }));
+        } catch (e) {}
+      }
+      /* Restaura minha rota de hoje do aparelho (só vale pro mesmo
+         motorista e pro mesmo dia). */
+      function restoreMyTrail() {
+        try {
+          var raw = localStorage.getItem(TRAIL_KEY);
+          if (!raw) return;
+          var s = JSON.parse(raw);
+          if (!s || s.id !== myId || !Array.isArray(s.points)) return;
+          if (s.day !== dayKey(Date.now())) { try { localStorage.removeItem(TRAIL_KEY); } catch (e) {} return; }
+          var pts = s.points.filter(function (p) { return p && typeof p.lat === "number" && typeof p.lng === "number" && typeof p.ts === "number" && sameDay(p.ts); });
+          if (pts.length) { trails.set(myId, pts); ownTrailHighWater = Math.max(ownTrailHighWater, pts.length); }
+        } catch (e) {}
+      }
+      /* Guarda até quando vai o compartilhamento atual, pra continuar de
+         onde parou em vez de recomeçar do zero. */
+      function saveShareState() {
+        try { localStorage.setItem(SHARE_KEY, JSON.stringify({ id: myId, until: shareUntil, durationMs: selectedDuration, day: dayKey(Date.now()) })); } catch (e) {}
+      }
+      function readSavedShare() {
+        try {
+          var raw = localStorage.getItem(SHARE_KEY);
+          if (!raw) return null;
+          var s = JSON.parse(raw);
+          if (!s || s.id !== myId || typeof s.durationMs !== "number" || typeof s.until !== "number") return null;
+          if (s.day !== dayKey(Date.now())) return null;
+          if (s.durationMs !== selectedDuration) return null;
+          if (s.until !== 0 && s.until <= Date.now()) return null;
+          return s;
+        } catch (e) { return null; }
+      }
+      function clearShareState() { try { localStorage.removeItem(SHARE_KEY); } catch (e) {} }
       function trailFor(id) { return trails.get(id) || []; }
       function fmtKm(km) { return km.toFixed(1).replace(".", ",") + " km"; }
       function trailStats(id) {
@@ -1042,6 +1115,7 @@
           if (ts < last.ts) return;
         }
         arr.push({ lat: lat, lng: lng, ts: ts });
+        if (id === myId) { ownTrailHighWater = Math.max(ownTrailHighWater, arr.length); trailDirty = true; }
         if (arr.length > 1500) arr.splice(0, arr.length - 1500);
         if (selectedDriverId === id) refreshDetailStats();
       }
@@ -1057,10 +1131,20 @@
         merged.sort(function (a, b) { return a.ts - b.ts; });
         if (merged.length > 1500) merged = merged.slice(merged.length - 1500);
         trails.set(id, merged);
+        if (id === myId) { ownTrailHighWater = Math.max(ownTrailHighWater, merged.length); trailDirty = true; }
       }
       function maybePublishTrail(force) {
         var arr = trailFor(myId);
         if (!arr.length || !connected) return;
+        if (arr.length && !sameDay(arr[0].ts)) ownTrailHighWater = 0; /* virou o dia: a maior rota de ontem não vale mais */
+        /* Nunca apagar a rota guardada no servidor publicando uma rota
+           menor: ao voltar do segundo plano com a memória vazia, o
+           primeiro ponto sozinho não pode apagar a rota do dia. */
+        if (arr.length < ownTrailHighWater) return;
+        /* Depois de conectar, esperar a rota guardada no servidor chegar
+           (ou 10 segundos) antes de publicar, pra não apagar a rota do
+           dia com uma cópia menor. */
+        if (!force && trailSyncPending && mqttConnectedAt && (Date.now() - mqttConnectedAt < 10000)) return;
         var now = Date.now();
         if (!force && now - lastTrailPub < 25000 && arr.length - lastTrailPubCount < 15) return;
         lastTrailPub = now; lastTrailPubCount = arr.length;
@@ -1388,6 +1472,7 @@
         client = null; connected = false;
         drivers.clear(); knownPanicIds.clear();
         trails.clear(); dmThreads.clear(); dmUnread.clear();
+        try { localStorage.removeItem(TRAIL_KEY); } catch (e) {}
         selectedDriverId = null;
         destroyDetailMap();
         $("driverDetail").classList.add("hidden");
@@ -1653,6 +1738,7 @@
         }
         setGroupCode(s.code);
         if (s.id) myId = s.id;
+        restoreMyTrail();
         if (typeof s.durationMs === "number") { selectedDuration = s.durationMs; syncDurationChips(); }
         enterGroup(s.name, s.car, s.carColor, s.plate, s.services, s.expiresAt);
       })();

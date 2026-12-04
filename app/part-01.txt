@@ -1,4 +1,4 @@
-typeof p.lat !== "number" || typeof p.lng !== "number") return;
+(typeof p.lat !== "number" || typeof p.lng !== "number") return;
           var isNewDriver = id !== myId && !drivers.has(id);
           var d = drivers.get(id) || { id: id };
           d.name = p.name || d.name || "Motorista";
@@ -525,7 +525,7 @@ typeof p.lat !== "number" || typeof p.lng !== "number") return;
         });
         detailMapHandle = MapHelpers.mountMap(el, {
           places: places,
-          baseStyle: "light",
+          baseStyle: "dark",
           overlays: [{
             id: "trail-detail",
             data: {
@@ -971,7 +971,7 @@ typeof p.lat !== "number" || typeof p.lng !== "number") return;
         if (!window.MapHelpers || !MapHelpers.mountMap) { onMapUnavailable(); return; }
         mapHandle = MapHelpers.mountMap($("map"), {
           places: places,
-          baseStyle: "light",
+          baseStyle: "dark",
           overlays: overlays,
           marker: function (place) {
             var cls = "pin" + (place._panic ? " pin--panic" : "") + (place._me ? " pin--me" : "");
